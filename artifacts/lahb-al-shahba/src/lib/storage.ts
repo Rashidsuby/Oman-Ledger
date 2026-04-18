@@ -49,6 +49,14 @@ export interface SalesUser {
   name: string;
 }
 
+export interface Expense {
+  id: string;
+  name: string;
+  amount: number;
+  date: string;
+  createdBy: string;
+}
+
 const KEYS = {
   SETTINGS: 'lahb_settings',
   CUSTOMERS: 'lahb_customers',
@@ -57,6 +65,7 @@ const KEYS = {
   INVOICE_COUNTER: 'lahb_invoice_counter',
   ADMIN_PIN: 'lahb_admin_pin',
   USERS: 'lahb_users',
+  EXPENSES: 'lahb_expenses',
 };
 
 function get<T>(key: string, fallback: T): T {
@@ -102,9 +111,9 @@ export const storage = {
 
   getCustomers: (): Customer[] => get<Customer[]>(KEYS.CUSTOMERS, []),
   saveCustomers: (c: Customer[]) => set(KEYS.CUSTOMERS, c),
-  addCustomer: (c: Omit<Customer, 'id' | 'balance'>): Customer => {
+  addCustomer: (c: Omit<Customer, 'id'>): Customer => {
     const customers = storage.getCustomers();
-    const newC: Customer = { ...c, id: crypto.randomUUID(), balance: 0 };
+    const newC: Customer = { ...c, id: crypto.randomUUID(), balance: c.balance || 0 };
     customers.push(newC);
     set(KEYS.CUSTOMERS, customers);
     return newC;
@@ -114,6 +123,14 @@ export const storage = {
     const idx = customers.findIndex(c => c.id === id);
     if (idx !== -1) {
       customers[idx].balance = Math.max(0, (customers[idx].balance || 0) + delta);
+      set(KEYS.CUSTOMERS, customers);
+    }
+  },
+  recordPayment: (id: string, amount: number) => {
+    const customers = storage.getCustomers();
+    const idx = customers.findIndex(c => c.id === id);
+    if (idx !== -1) {
+      customers[idx].balance = Math.max(0, (customers[idx].balance || 0) - amount);
       set(KEYS.CUSTOMERS, customers);
     }
   },
@@ -162,6 +179,26 @@ export const storage = {
   },
 
   getNextInvoiceNumber: (): number => get<number>(KEYS.INVOICE_COUNTER, 999) + 1,
+
+  getExpenses: (): Expense[] => get<Expense[]>(KEYS.EXPENSES, []),
+  saveExpenses: (e: Expense[]) => set(KEYS.EXPENSES, e),
+  addExpense: (name: string, amount: number, createdBy: string): Expense => {
+    const expenses = storage.getExpenses();
+    const newE: Expense = {
+      id: crypto.randomUUID(),
+      name: name.trim(),
+      amount,
+      date: new Date().toISOString(),
+      createdBy,
+    };
+    expenses.push(newE);
+    set(KEYS.EXPENSES, expenses);
+    return newE;
+  },
+  deleteExpense: (id: string) => {
+    const expenses = storage.getExpenses().filter(e => e.id !== id);
+    set(KEYS.EXPENSES, expenses);
+  },
 };
 
 export function formatOMR(amount: number): string {
@@ -170,4 +207,8 @@ export function formatOMR(amount: number): string {
 
 export function formatDate(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString('en-GB');
+}
+
+export function toDateKey(dateStr: string): string {
+  return dateStr.slice(0, 10);
 }

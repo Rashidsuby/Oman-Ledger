@@ -119,7 +119,8 @@ export default function AdminSettings({ onBack }: Props) {
         rows.forEach(row => {
           const name = row['name'] || row['Name'] || row['NAME'] || '';
           const phone = row['phone'] || row['Phone'] || row['PHONE'] || '';
-          if (name) { existing.push({ id: crypto.randomUUID(), name, phone, balance: 0 }); added++; }
+          const balance = parseFloat(row['balance'] || row['Balance'] || row['openingBalance'] || row['opening_balance'] || '0') || 0;
+          if (name) { existing.push({ id: crypto.randomUUID(), name, phone, balance }); added++; }
         });
         storage.saveCustomers(existing);
         setCsvMsg(`Added ${added} customers`);
@@ -439,7 +440,7 @@ export default function AdminSettings({ onBack }: Props) {
           <div>
             <div className="luxury-card" style={{ marginBottom: '1rem' }}>
               <h3 style={{ color: 'hsl(45 80% 52%)', fontWeight: 700, marginBottom: '0.75rem', fontSize: '0.95rem' }}>Import Customers</h3>
-              <p style={{ color: 'hsl(0 0% 55%)', fontSize: '0.8rem', marginBottom: '1rem' }}>Headers: <code style={{ color: 'hsl(45 80% 52%)' }}>name, phone</code></p>
+              <p style={{ color: 'hsl(0 0% 55%)', fontSize: '0.8rem', marginBottom: '1rem' }}>Headers: <code style={{ color: 'hsl(45 80% 52%)' }}>name, phone, balance</code> (balance = opening balance in OMR)</p>
               <input ref={csvCustomerRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={handleCustomerCSV} />
               <button className="btn-gold" onClick={() => csvCustomerRef.current?.click()} style={{ width: '100%' }}>Upload Customers CSV</button>
             </div>

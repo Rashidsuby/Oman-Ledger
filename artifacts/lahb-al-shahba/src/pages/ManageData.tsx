@@ -10,15 +10,19 @@ export default function ManageData({ onBack }: Props) {
   const [customers, setCustomers] = useState<Customer[]>(storage.getCustomers());
   const [products, setProducts] = useState<Product[]>(storage.getProducts());
 
-  const [newCustomer, setNewCustomer] = useState({ name: '', phone: '' });
+  const [newCustomer, setNewCustomer] = useState({ name: '', phone: '', openingBalance: '' });
   const [newProduct, setNewProduct] = useState({ name: '', defaultPrice: '', costPrice: '' });
   const [search, setSearch] = useState('');
 
   function addCustomer() {
     if (!newCustomer.name.trim()) return;
-    storage.addCustomer({ name: newCustomer.name.trim(), phone: newCustomer.phone.trim() });
+    storage.addCustomer({
+      name: newCustomer.name.trim(),
+      phone: newCustomer.phone.trim(),
+      balance: parseFloat(newCustomer.openingBalance) || 0,
+    });
     setCustomers(storage.getCustomers());
-    setNewCustomer({ name: '', phone: '' });
+    setNewCustomer({ name: '', phone: '', openingBalance: '' });
   }
 
   function addProduct() {
@@ -47,6 +51,17 @@ export default function ManageData({ onBack }: Props) {
   const filteredCustomers = search ? customers.filter(c => c.name.toLowerCase().includes(search.toLowerCase()) || c.phone.includes(search)) : customers;
   const filteredProducts = search ? products.filter(p => p.name.toLowerCase().includes(search.toLowerCase())) : products;
 
+  const inputStyle: React.CSSProperties = {
+    padding: '0.6rem',
+    borderRadius: '0.4rem',
+    border: '1px solid hsl(45 15% 22%)',
+    background: 'hsl(0 0% 10%)',
+    color: '#fff',
+    fontSize: '0.85rem',
+    width: '100%',
+    boxSizing: 'border-box',
+  };
+
   return (
     <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem' }}>
       <div style={{ maxWidth: 600, margin: '0 auto' }}>
@@ -70,7 +85,7 @@ export default function ManageData({ onBack }: Props) {
 
         <input type="text" value={search} onChange={e => setSearch(e.target.value)}
           placeholder={`Search ${tab}...`}
-          style={{ width: '100%', padding: '0.7rem', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.9rem', boxSizing: 'border-box', marginBottom: '1rem' }} />
+          style={{ ...inputStyle, padding: '0.7rem', fontSize: '0.9rem', marginBottom: '1rem' }} />
 
         {tab === 'customers' && (
           <>
@@ -78,11 +93,17 @@ export default function ManageData({ onBack }: Props) {
               <h4 style={{ color: 'hsl(45 80% 52%)', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.75rem' }}>ADD CUSTOMER</h4>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '0.5rem' }}>
                 <input type="text" value={newCustomer.name} onChange={e => setNewCustomer(s => ({ ...s, name: e.target.value }))}
-                  placeholder="Name *"
-                  style={{ padding: '0.6rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem' }} />
+                  placeholder="Name *" style={inputStyle} />
                 <input type="text" value={newCustomer.phone} onChange={e => setNewCustomer(s => ({ ...s, phone: e.target.value }))}
-                  placeholder="Phone"
-                  style={{ padding: '0.6rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem' }} />
+                  placeholder="Phone" style={inputStyle} />
+              </div>
+              <div style={{ marginBottom: '0.5rem' }}>
+                <label style={{ display: 'block', color: 'hsl(45 80% 52%)', fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.3rem', letterSpacing: '0.05em' }}>
+                  OPENING BALANCE (OMR) — leave 0 if none
+                </label>
+                <input type="number" min="0" step="0.001" value={newCustomer.openingBalance}
+                  onChange={e => setNewCustomer(s => ({ ...s, openingBalance: e.target.value }))}
+                  placeholder="0.000" style={inputStyle} />
               </div>
               <button className="btn-gold" onClick={addCustomer} style={{ width: '100%', padding: '0.6rem' }}>Add Customer</button>
             </div>
@@ -92,7 +113,10 @@ export default function ManageData({ onBack }: Props) {
                 <div>
                   <div style={{ color: '#fff', fontWeight: 600 }}>{c.name}</div>
                   {c.phone && <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.8rem' }}>{c.phone}</div>}
-                  {(c.balance || 0) > 0 && <span className="badge-red" style={{ marginTop: '0.2rem', display: 'inline-block' }}>Owes: {formatOMR(c.balance)}</span>}
+                  {(c.balance || 0) > 0
+                    ? <span className="badge-red" style={{ marginTop: '0.25rem', display: 'inline-block' }}>Owes: {formatOMR(c.balance)}</span>
+                    : <span className="badge-green" style={{ marginTop: '0.25rem', display: 'inline-block' }}>Clear</span>
+                  }
                 </div>
                 <button onClick={() => deleteCustomer(c.id)} style={{ background: 'none', border: 'none', color: 'hsl(0 70% 60%)', cursor: 'pointer', fontSize: '1.2rem', padding: '0.25rem' }}>×</button>
               </div>
@@ -109,15 +133,12 @@ export default function ManageData({ onBack }: Props) {
               <h4 style={{ color: 'hsl(45 80% 52%)', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.75rem' }}>ADD PRODUCT</h4>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '0.5rem', marginBottom: '0.5rem' }}>
                 <input type="text" value={newProduct.name} onChange={e => setNewProduct(s => ({ ...s, name: e.target.value }))}
-                  placeholder="Product name *"
-                  style={{ padding: '0.6rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem' }} />
+                  placeholder="Product name *" style={inputStyle} />
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
                   <input type="number" min="0" step="0.001" value={newProduct.defaultPrice} onChange={e => setNewProduct(s => ({ ...s, defaultPrice: e.target.value }))}
-                    placeholder="Default Price (OMR)"
-                    style={{ padding: '0.6rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem' }} />
+                    placeholder="Default Price (OMR)" style={inputStyle} />
                   <input type="number" min="0" step="0.001" value={newProduct.costPrice} onChange={e => setNewProduct(s => ({ ...s, costPrice: e.target.value }))}
-                    placeholder="Cost Price (OMR)"
-                    style={{ padding: '0.6rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem' }} />
+                    placeholder="Cost Price (OMR)" style={inputStyle} />
                 </div>
               </div>
               <button className="btn-gold" onClick={addProduct} style={{ width: '100%', padding: '0.6rem' }}>Add Product</button>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { storage, formatOMR, type SalesUser } from './lib/storage';
+import { storage, formatOMR, toDateKey, type SalesUser, type Expense } from './lib/storage';
 import AdminLogin from './pages/AdminLogin';
 import AdminSettings from './pages/AdminSettings';
 import NewSale from './pages/NewSale';
@@ -65,17 +65,69 @@ function SelectUserModal({ onSelect, onClose }: { onSelect: (user: SalesUser) =>
                 placeholder="Enter your name..."
                 style={{ width: '100%', padding: '0.75rem', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.95rem', boxSizing: 'border-box' }} />
             </div>
-            <button className="btn-gold" onClick={handleGuest} style={{ width: '100%', marginBottom: '0.5rem' }}>
-              Continue
-            </button>
+            <button className="btn-gold" onClick={handleGuest} style={{ width: '100%', marginBottom: '0.5rem' }}>Continue</button>
             {users.length > 0 && (
-              <button className="btn-ghost" onClick={() => setMode('list')} style={{ width: '100%', fontSize: '0.82rem' }}>
-                Back to list
-              </button>
+              <button className="btn-ghost" onClick={() => setMode('list')} style={{ width: '100%', fontSize: '0.82rem' }}>Back to list</button>
             )}
             <button className="btn-ghost" onClick={onClose} style={{ width: '100%', fontSize: '0.82rem', marginTop: '0.3rem' }}>Cancel</button>
           </>
         )}
+      </div>
+    </div>
+  );
+}
+
+function AddExpenseModal({ currentUser, onClose, onSaved }: { currentUser: string; onClose: () => void; onSaved: () => void }) {
+  const [name, setName] = useState('');
+  const [amount, setAmount] = useState('');
+  const [saved, setSaved] = useState(false);
+
+  function handleSave() {
+    if (!name.trim() || !parseFloat(amount)) return;
+    storage.addExpense(name.trim(), parseFloat(amount), currentUser);
+    setSaved(true);
+    setTimeout(() => {
+      onSaved();
+      onClose();
+    }, 700);
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-box" style={{ maxWidth: 360 }} onClick={e => e.stopPropagation()}>
+        <div style={{ textAlign: 'center', marginBottom: '1rem' }}>
+          <div style={{ width: 44, height: 44, background: 'hsl(0 70% 50% / 0.15)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 0.6rem' }}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="hsl(0 70% 60%)" strokeWidth="2">
+              <line x1="12" y1="1" x2="12" y2="23"/>
+              <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+            </svg>
+          </div>
+          <h3 style={{ color: '#fff', fontWeight: 700, fontSize: '1.05rem' }}>Add Expense</h3>
+          <p style={{ color: 'hsl(0 0% 50%)', fontSize: '0.78rem', marginTop: '0.2rem' }}>By: {currentUser}</p>
+        </div>
+
+        <div style={{ marginBottom: '0.75rem' }}>
+          <label style={{ display: 'block', color: 'hsl(0 0% 65%)', fontSize: '0.75rem', fontWeight: 600, marginBottom: '0.35rem', letterSpacing: '0.05em' }}>EXPENSE NAME *</label>
+          <input type="text" value={name} onChange={e => setName(e.target.value)}
+            placeholder="e.g. Fuel, Lunch, Rent..."
+            style={{ width: '100%', padding: '0.7rem', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.9rem', boxSizing: 'border-box' }} />
+        </div>
+        <div style={{ marginBottom: '1.25rem' }}>
+          <label style={{ display: 'block', color: 'hsl(0 0% 65%)', fontSize: '0.75rem', fontWeight: 600, marginBottom: '0.35rem', letterSpacing: '0.05em' }}>AMOUNT (OMR) *</label>
+          <input type="number" min="0.001" step="0.001" value={amount} onChange={e => setAmount(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && handleSave()}
+            placeholder="0.000"
+            style={{ width: '100%', padding: '0.7rem', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.9rem', boxSizing: 'border-box' }} />
+        </div>
+
+        <div style={{ display: 'flex', gap: '0.65rem' }}>
+          <button className="btn-ghost" onClick={onClose} style={{ flex: 1 }}>Cancel</button>
+          <button className="btn-gold" onClick={handleSave}
+            disabled={!name.trim() || !parseFloat(amount)}
+            style={{ flex: 2, opacity: (!name.trim() || !parseFloat(amount)) ? 0.5 : 1 }}>
+            {saved ? 'Saved!' : 'Save Expense'}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -99,11 +151,24 @@ function HomePage({
   onStartSale: () => void;
 }) {
   const settings = storage.getSettings();
+  const today = new Date().toISOString().slice(0, 10);
+  const [selectedDate, setSelectedDate] = useState<string>(today);
+  const [showExpenseModal, setShowExpenseModal] = useState(false);
+  const [, forceRefresh] = useState(0);
+
   const customers = storage.getCustomers();
   const totalDebt = customers.reduce((s, c) => s + (c.balance || 0), 0);
-  const invoices = storage.getInvoices();
-  const todaySales = invoices.filter(inv => inv.date.startsWith(new Date().toISOString().slice(0, 10)));
-  const todayRevenue = todaySales.reduce((s, i) => s + i.totalAmount, 0);
+
+  const allInvoices = storage.getInvoices();
+  const dayInvoices = allInvoices.filter(inv => toDateKey(inv.date) === selectedDate);
+  const dayRevenue = dayInvoices.reduce((s, i) => s + i.totalAmount, 0);
+
+  const allExpenses = storage.getExpenses();
+  const dayExpenses = allExpenses.filter(e => toDateKey(e.date) === selectedDate);
+  const dayExpenseTotal = dayExpenses.reduce((s, e) => s + e.amount, 0);
+  const dayNet = dayRevenue - dayExpenseTotal;
+
+  const isToday = selectedDate === today;
 
   const adminActions = [
     {
@@ -134,76 +199,106 @@ function HomePage({
     <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem' }}>
       <div style={{ maxWidth: 480, margin: '0 auto' }}>
         {/* Header */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', paddingBottom: '0.85rem', borderBottom: '1px solid hsl(45 15% 18%)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', paddingBottom: '0.75rem', borderBottom: '1px solid hsl(45 15% 18%)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
             {settings.logo && (
-              <img src={settings.logo} alt="Logo" style={{ width: 38, height: 38, objectFit: 'contain', borderRadius: '0.4rem', background: '#fff', padding: '2px' }} />
+              <img src={settings.logo} alt="Logo" style={{ width: 36, height: 36, objectFit: 'contain', borderRadius: '0.4rem', background: '#fff', padding: '2px' }} />
             )}
             <div>
-              <h1 style={{ color: 'hsl(45 80% 52%)', fontSize: '1.1rem', fontWeight: 800, lineHeight: 1.1 }}>
+              <h1 style={{ color: 'hsl(45 80% 52%)', fontSize: '1.05rem', fontWeight: 800, lineHeight: 1.1 }}>
                 {settings.companyName || 'Lahb Al Shahba'}
               </h1>
-              {settings.phone && <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.72rem' }}>{settings.phone}</div>}
+              {settings.phone && <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.7rem' }}>{settings.phone}</div>}
             </div>
           </div>
           {isAdmin ? (
-            <button className="btn-ghost" onClick={onAdminLogout} style={{ padding: '0.35rem 0.75rem', fontSize: '0.72rem' }}>Exit Admin</button>
+            <button className="btn-ghost" onClick={onAdminLogout} style={{ padding: '0.3rem 0.65rem', fontSize: '0.7rem' }}>Exit Admin</button>
           ) : (
-            <button className="btn-outline-gold" onClick={onAdminLogin} style={{ padding: '0.35rem 0.75rem', fontSize: '0.72rem' }}>Admin</button>
+            <button className="btn-outline-gold" onClick={onAdminLogin} style={{ padding: '0.3rem 0.65rem', fontSize: '0.7rem' }}>Admin</button>
           )}
         </div>
 
         {isAdmin && (
-          <div style={{ background: 'hsl(45 80% 52% / 0.1)', border: '1px solid hsl(45 80% 52% / 0.3)', borderRadius: '0.5rem', padding: '0.45rem 0.75rem', marginBottom: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="hsl(45 80% 52%)" stroke="none">
+          <div style={{ background: 'hsl(45 80% 52% / 0.1)', border: '1px solid hsl(45 80% 52% / 0.3)', borderRadius: '0.5rem', padding: '0.4rem 0.7rem', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="hsl(45 80% 52%)" stroke="none">
               <path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 17l-6.2 4.3 2.4-7.4L2 9.4h7.6z"/>
             </svg>
-            <span style={{ color: 'hsl(45 80% 52%)', fontSize: '0.78rem', fontWeight: 700 }}>Admin Mode Active</span>
+            <span style={{ color: 'hsl(45 80% 52%)', fontSize: '0.75rem', fontWeight: 700 }}>Admin Mode Active</span>
           </div>
         )}
 
         {/* Active Salesman Banner */}
         {currentUser ? (
-          <div style={{ background: 'hsl(0 0% 10%)', border: '1px solid hsl(45 15% 20%)', borderRadius: '0.5rem', padding: '0.55rem 0.85rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-              <div style={{ width: 28, height: 28, borderRadius: '50%', background: 'hsl(45 80% 52% / 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'hsl(45 80% 52%)', fontWeight: 800, fontSize: '0.82rem' }}>
+          <div style={{ background: 'hsl(0 0% 10%)', border: '1px solid hsl(45 15% 20%)', borderRadius: '0.5rem', padding: '0.5rem 0.8rem', marginBottom: '0.9rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+              <div style={{ width: 28, height: 28, borderRadius: '50%', background: 'hsl(45 80% 52% / 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'hsl(45 80% 52%)', fontWeight: 800, fontSize: '0.8rem' }}>
                 {currentUser.name.charAt(0).toUpperCase()}
               </div>
               <div>
-                <div style={{ color: 'hsl(0 0% 55%)', fontSize: '0.68rem' }}>Logged in as</div>
-                <div style={{ color: '#fff', fontWeight: 700, fontSize: '0.88rem' }}>{currentUser.name}</div>
+                <div style={{ color: 'hsl(0 0% 55%)', fontSize: '0.65rem' }}>Logged in as</div>
+                <div style={{ color: '#fff', fontWeight: 700, fontSize: '0.85rem' }}>{currentUser.name}</div>
               </div>
             </div>
-            <button onClick={onSelectUser} style={{ background: 'none', border: 'none', color: 'hsl(45 80% 52%)', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 600 }}>Switch</button>
+            <button onClick={onSelectUser} style={{ background: 'none', border: 'none', color: 'hsl(45 80% 52%)', cursor: 'pointer', fontSize: '0.7rem', fontWeight: 600 }}>Switch</button>
           </div>
         ) : (
-          <div style={{ background: 'hsl(200 80% 40% / 0.1)', border: '1px solid hsl(200 80% 40% / 0.3)', borderRadius: '0.5rem', padding: '0.55rem 0.85rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ color: 'hsl(200 80% 70%)', fontSize: '0.82rem' }}>No salesman selected</span>
-            <button onClick={onSelectUser} className="btn-gold" style={{ padding: '0.3rem 0.8rem', fontSize: '0.75rem' }}>Select</button>
+          <div style={{ background: 'hsl(200 80% 40% / 0.1)', border: '1px solid hsl(200 80% 40% / 0.3)', borderRadius: '0.5rem', padding: '0.5rem 0.8rem', marginBottom: '0.9rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ color: 'hsl(200 80% 70%)', fontSize: '0.8rem' }}>No salesman selected</span>
+            <button onClick={onSelectUser} className="btn-gold" style={{ padding: '0.28rem 0.75rem', fontSize: '0.72rem' }}>Select</button>
           </div>
         )}
 
-        {/* Stats */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem', marginBottom: '1.25rem' }}>
-          <div className="luxury-card" style={{ padding: '0.85rem' }}>
-            <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.7rem', marginBottom: '0.25rem', letterSpacing: '0.06em' }}>TODAY'S SALES</div>
-            <div style={{ color: 'hsl(45 80% 52%)', fontSize: '1.05rem', fontWeight: 800 }}>{formatOMR(todayRevenue)}</div>
-            <div style={{ color: 'hsl(0 0% 45%)', fontSize: '0.72rem' }}>{todaySales.length} invoice{todaySales.length !== 1 ? 's' : ''}</div>
+        {/* Date Filter */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem', padding: '0.55rem 0.8rem', background: 'hsl(0 0% 8%)', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 18%)' }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="hsl(45 80% 52%)" strokeWidth="2">
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+            <line x1="16" y1="2" x2="16" y2="6"/>
+            <line x1="8" y1="2" x2="8" y2="6"/>
+            <line x1="3" y1="10" x2="21" y2="10"/>
+          </svg>
+          <span style={{ color: 'hsl(0 0% 55%)', fontSize: '0.72rem', fontWeight: 600, letterSpacing: '0.05em' }}>DATE</span>
+          <input type="date" value={selectedDate} onChange={e => setSelectedDate(e.target.value)}
+            style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: '0.85rem', fontWeight: 600, outline: 'none', cursor: 'pointer' }} />
+          {!isToday && (
+            <button onClick={() => setSelectedDate(today)} style={{ background: 'none', border: 'none', color: 'hsl(45 80% 52%)', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>
+              Today
+            </button>
+          )}
+        </div>
+
+        {/* Stats Grid */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.55rem', marginBottom: '0.55rem' }}>
+          <div className="luxury-card" style={{ padding: '0.8rem' }}>
+            <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.65rem', marginBottom: '0.2rem', letterSpacing: '0.06em' }}>{isToday ? "TODAY'S" : selectedDate.slice(5)} SALES</div>
+            <div style={{ color: 'hsl(45 80% 52%)', fontSize: '1rem', fontWeight: 800 }}>{formatOMR(dayRevenue)}</div>
+            <div style={{ color: 'hsl(0 0% 45%)', fontSize: '0.7rem' }}>{dayInvoices.length} invoice{dayInvoices.length !== 1 ? 's' : ''}</div>
           </div>
-          <div className="luxury-card" style={{ padding: '0.85rem' }}>
-            <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.7rem', marginBottom: '0.25rem', letterSpacing: '0.06em' }}>TOTAL DEBT</div>
-            <div style={{ color: totalDebt > 0 ? 'hsl(0 70% 60%)' : 'hsl(120 60% 55%)', fontSize: '1.05rem', fontWeight: 800 }}>{formatOMR(totalDebt)}</div>
-            <div style={{ color: 'hsl(0 0% 45%)', fontSize: '0.72rem' }}>{customers.filter(c => (c.balance || 0) > 0).length} owing</div>
+          <div className="luxury-card" style={{ padding: '0.8rem' }}>
+            <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.65rem', marginBottom: '0.2rem', letterSpacing: '0.06em' }}>TOTAL DEBT</div>
+            <div style={{ color: totalDebt > 0 ? 'hsl(0 70% 60%)' : 'hsl(120 60% 55%)', fontSize: '1rem', fontWeight: 800 }}>{formatOMR(totalDebt)}</div>
+            <div style={{ color: 'hsl(0 0% 45%)', fontSize: '0.7rem' }}>{customers.filter(c => (c.balance || 0) > 0).length} owing</div>
+          </div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.55rem', marginBottom: '1rem' }}>
+          <div className="luxury-card" style={{ padding: '0.8rem' }}>
+            <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.65rem', marginBottom: '0.2rem', letterSpacing: '0.06em' }}>EXPENSES</div>
+            <div style={{ color: dayExpenseTotal > 0 ? 'hsl(30 90% 60%)' : 'hsl(0 0% 50%)', fontSize: '1rem', fontWeight: 800 }}>{formatOMR(dayExpenseTotal)}</div>
+            <div style={{ color: 'hsl(0 0% 45%)', fontSize: '0.7rem' }}>{dayExpenses.length} item{dayExpenses.length !== 1 ? 's' : ''}</div>
+          </div>
+          <div className="luxury-card" style={{ padding: '0.8rem' }}>
+            <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.65rem', marginBottom: '0.2rem', letterSpacing: '0.06em' }}>NET (Sales − Exp)</div>
+            <div style={{ color: dayNet >= 0 ? 'hsl(120 60% 55%)' : 'hsl(0 70% 60%)', fontSize: '1rem', fontWeight: 800 }}>{formatOMR(dayNet)}</div>
+            <div style={{ color: 'hsl(0 0% 45%)', fontSize: '0.7rem' }}>{dayNet >= 0 ? 'Profit' : 'Loss'}</div>
           </div>
         </div>
 
         {/* Salesman Portal */}
-        <div style={{ marginBottom: '1.25rem' }}>
-          <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.1em', marginBottom: '0.65rem' }}>SALESMAN PORTAL</div>
+        <div style={{ marginBottom: '1.1rem' }}>
+          <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.1em', marginBottom: '0.6rem' }}>SALESMAN PORTAL</div>
 
           <button className="btn-gold" onClick={onStartSale}
-            style={{ width: '100%', padding: '0.95rem', fontSize: '0.95rem', marginBottom: '0.65rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.55rem' }}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+            style={{ width: '100%', padding: '0.9rem', fontSize: '0.92rem', marginBottom: '0.6rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
               <polyline points="14 2 14 8 20 8"/>
               <line x1="12" y1="18" x2="12" y2="12"/>
@@ -212,49 +307,83 @@ function HomePage({
             New Invoice
           </button>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.6rem' }}>
             <button className="btn-ghost" onClick={() => onNavigate('ledger')}
-              style={{ padding: '0.8rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem', height: 'auto' }}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="hsl(45 80% 52%)" strokeWidth="2">
+              style={{ padding: '0.75rem 0.4rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem', height: 'auto' }}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="hsl(45 80% 52%)" strokeWidth="2">
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
               </svg>
-              <span style={{ fontSize: '0.82rem' }}>Debt Ledger</span>
+              <span style={{ fontSize: '0.72rem' }}>Debt Ledger</span>
             </button>
             <button className="btn-ghost" onClick={() => onNavigate('manage-data')}
-              style={{ padding: '0.8rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem', height: 'auto' }}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="hsl(45 80% 52%)" strokeWidth="2">
+              style={{ padding: '0.75rem 0.4rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem', height: 'auto' }}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="hsl(45 80% 52%)" strokeWidth="2">
                 <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
                 <circle cx="9" cy="7" r="4"/>
                 <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
                 <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
               </svg>
-              <span style={{ fontSize: '0.82rem' }}>Customers & Products</span>
+              <span style={{ fontSize: '0.72rem' }}>Customers</span>
+            </button>
+            <button className="btn-ghost" onClick={() => setShowExpenseModal(true)}
+              style={{ padding: '0.75rem 0.4rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem', height: 'auto' }}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="hsl(30 90% 60%)" strokeWidth="2">
+                <line x1="12" y1="1" x2="12" y2="23"/>
+                <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+              </svg>
+              <span style={{ fontSize: '0.72rem' }}>Add Expense</span>
             </button>
           </div>
         </div>
 
+        {/* Today's Expenses List */}
+        {dayExpenses.length > 0 && (
+          <div style={{ marginBottom: '1rem' }}>
+            <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.1em', marginBottom: '0.5rem' }}>
+              {isToday ? "TODAY'S" : ''} EXPENSES
+            </div>
+            {dayExpenses.map(e => (
+              <div key={e.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.55rem 0.8rem', background: 'hsl(0 0% 8%)', borderRadius: '0.45rem', marginBottom: '0.35rem', border: '1px solid hsl(45 15% 16%)' }}>
+                <div>
+                  <span style={{ color: '#fff', fontSize: '0.85rem', fontWeight: 600 }}>{e.name}</span>
+                  {e.createdBy && <span style={{ color: 'hsl(0 0% 40%)', fontSize: '0.7rem', marginLeft: '0.5rem' }}>by {e.createdBy}</span>}
+                </div>
+                <span style={{ color: 'hsl(30 90% 60%)', fontWeight: 700, fontSize: '0.88rem' }}>{formatOMR(e.amount)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Admin Only */}
         {isAdmin && (
           <div>
-            <div style={{ color: 'hsl(45 80% 52%)', fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.1em', marginBottom: '0.65rem' }}>ADMIN ONLY</div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+            <div style={{ color: 'hsl(45 80% 52%)', fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.1em', marginBottom: '0.6rem' }}>ADMIN ONLY</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
               {adminActions.map(action => (
                 <button key={action.page} onClick={() => onNavigate(action.page)}
-                  style={{ padding: '0.8rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem', background: 'hsl(45 80% 52% / 0.08)', border: '1px solid hsl(45 80% 52% / 0.25)', borderRadius: '0.5rem', cursor: 'pointer', transition: 'all 0.2s', height: 'auto' }}
+                  style={{ padding: '0.75rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem', background: 'hsl(45 80% 52% / 0.08)', border: '1px solid hsl(45 80% 52% / 0.25)', borderRadius: '0.5rem', cursor: 'pointer', transition: 'all 0.2s', height: 'auto' }}
                   onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'hsl(45 80% 52% / 0.15)'; }}
                   onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'hsl(45 80% 52% / 0.08)'; }}>
                   <span style={{ color: 'hsl(45 80% 52%)' }}>{action.icon}</span>
-                  <span style={{ color: 'hsl(45 80% 52%)', fontSize: '0.82rem', fontWeight: 600 }}>{action.label}</span>
+                  <span style={{ color: 'hsl(45 80% 52%)', fontSize: '0.78rem', fontWeight: 600 }}>{action.label}</span>
                 </button>
               ))}
             </div>
           </div>
         )}
 
-        <div style={{ textAlign: 'center', marginTop: '1.5rem', color: 'hsl(0 0% 28%)', fontSize: '0.68rem' }}>
+        <div style={{ textAlign: 'center', marginTop: '1.25rem', color: 'hsl(0 0% 28%)', fontSize: '0.65rem' }}>
           Lahb Al Shahba Business System
         </div>
       </div>
+
+      {showExpenseModal && (
+        <AddExpenseModal
+          currentUser={currentUser?.name || 'Unknown'}
+          onClose={() => setShowExpenseModal(false)}
+          onSaved={() => forceRefresh(n => n + 1)}
+        />
+      )}
     </div>
   );
 }
