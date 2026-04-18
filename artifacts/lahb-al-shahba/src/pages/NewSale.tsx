@@ -5,6 +5,7 @@ import { generateInvoicePDF } from '../lib/pdf';
 interface Props {
   onBack: () => void;
   onSaleComplete: () => void;
+  currentUser: string;
 }
 
 function QuickAddCustomer({ onAdd, onClose }: { onAdd: (c: Customer) => void; onClose: () => void }) {
@@ -41,8 +42,8 @@ function QuickAddCustomer({ onAdd, onClose }: { onAdd: (c: Customer) => void; on
   );
 }
 
-export default function NewSale({ onBack, onSaleComplete }: Props) {
-  const [customers] = useState<Customer[]>(storage.getCustomers());
+export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) {
+  const [allCustomers, setAllCustomers] = useState<Customer[]>(storage.getCustomers());
   const [products] = useState<Product[]>(storage.getProducts());
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [customerSearch, setCustomerSearch] = useState('');
@@ -51,8 +52,8 @@ export default function NewSale({ onBack, onSaleComplete }: Props) {
   const [paymentType, setPaymentType] = useState<'cash' | 'credit'>('cash');
   const [showAddCustomer, setShowAddCustomer] = useState(false);
   const [pdfDataUri, setPdfDataUri] = useState<string | null>(null);
+  const [savedInvoice, setSavedInvoice] = useState<{ customerName: string; phone: string; total: number; balance: number; number: number } | null>(null);
   const [saving, setSaving] = useState(false);
-  const [allCustomers, setAllCustomers] = useState<Customer[]>(customers);
 
   const filteredCustomers = customerSearch.length > 0
     ? allCustomers.filter(c => c.name.toLowerCase().includes(customerSearch.toLowerCase()) || c.phone.includes(customerSearch))
@@ -61,7 +62,10 @@ export default function NewSale({ onBack, onSaleComplete }: Props) {
   const totalAmount = items.reduce((s, i) => s + i.total, 0);
 
   function addItem() {
-    if (products.length === 0) return;
+    if (products.length === 0) {
+      alert('No products found. Please add products first.');
+      return;
+    }
     const prod = products[0];
     setItems(prev => [...prev, {
       productId: prod.id,
@@ -69,7 +73,7 @@ export default function NewSale({ onBack, onSaleComplete }: Props) {
       quantity: 1,
       sellingPrice: prod.defaultPrice,
       costPrice: prod.costPrice,
-      total: prod.defaultPrice * 1,
+      total: prod.defaultPrice,
     }]);
   }
 
@@ -119,11 +123,20 @@ export default function NewSale({ onBack, onSaleComplete }: Props) {
         amountPaid: paymentType === 'cash' ? totalAmount : 0,
         remainingBalance: newBalance,
         date: new Date().toISOString(),
+        createdBy: currentUser,
       });
 
       if (paymentType === 'credit') {
         storage.updateCustomerBalance(selectedCustomer.id, totalAmount);
       }
+
+      setSavedInvoice({
+        customerName: selectedCustomer.name,
+        phone: selectedCustomer.phone,
+        total: totalAmount,
+        balance: newBalance,
+        number: invoice.invoiceNumber,
+      });
 
       const settings = storage.getSettings();
       const uri = await generateInvoicePDF(invoice, settings, newBalance);
@@ -133,12 +146,12 @@ export default function NewSale({ onBack, onSaleComplete }: Props) {
     } finally {
       setSaving(false);
     }
-  }, [selectedCustomer, items, paymentType, totalAmount]);
+  }, [selectedCustomer, items, paymentType, totalAmount, currentUser]);
 
-  if (pdfDataUri && selectedCustomer) {
-    const whatsappMsg = encodeURIComponent(`Hello ${selectedCustomer.name}, please find your invoice attached.`);
-    const whatsappUrl = selectedCustomer.phone
-      ? `https://wa.me/${selectedCustomer.phone.replace(/\D/g, '')}?text=${whatsappMsg}`
+  if (pdfDataUri && savedInvoice) {
+    const whatsappMsg = encodeURIComponent(`Hello ${savedInvoice.customerName}, please find your invoice attached.`);
+    const whatsappUrl = savedInvoice.phone
+      ? `https://wa.me/${savedInvoice.phone.replace(/\D/g, '')}?text=${whatsappMsg}`
       : `https://wa.me/?text=${whatsappMsg}`;
 
     return (
@@ -151,13 +164,16 @@ export default function NewSale({ onBack, onSaleComplete }: Props) {
               </svg>
             </div>
             <h2 style={{ color: 'hsl(45 80% 52%)', fontSize: '1.3rem', fontWeight: 700, marginBottom: '0.25rem' }}>Invoice Created!</h2>
-            <p style={{ color: 'hsl(0 0% 55%)', fontSize: '0.85rem' }}>Your invoice has been saved and is ready to share</p>
+            <p style={{ color: 'hsl(0 0% 55%)', fontSize: '0.85rem' }}>
+              #{String(savedInvoice.number).padStart(4, '0')} · Created by {currentUser}
+            </p>
           </div>
 
-          <iframe src={pdfDataUri} style={{ width: '100%', height: 400, borderRadius: '0.75rem', border: '1px solid hsl(45 15% 18%)', marginBottom: '1.25rem' }} />
+          <iframe src={pdfDataUri} style={{ width: '100%', height: 380, borderRadius: '0.75rem', border: '1px solid hsl(45 15% 18%)', marginBottom: '1.25rem' }} />
 
           <div style={{ display: 'grid', gap: '0.75rem', marginBottom: '1.25rem' }}>
-            <a href={pdfDataUri} download={`invoice-${selectedCustomer.name}.pdf`} className="btn-gold" style={{ textAlign: 'center', textDecoration: 'none', display: 'block', padding: '0.85rem' }}>
+            <a href={pdfDataUri} download={`invoice-${savedInvoice.number}-${savedInvoice.customerName}.pdf`}
+              className="btn-gold" style={{ textAlign: 'center', textDecoration: 'none', display: 'block', padding: '0.85rem' }}>
               Download PDF
             </a>
             <a href={whatsappUrl} target="_blank" rel="noopener noreferrer"
@@ -171,7 +187,7 @@ export default function NewSale({ onBack, onSaleComplete }: Props) {
 
           <div style={{ display: 'flex', gap: '0.75rem' }}>
             <button className="btn-ghost" onClick={onBack} style={{ flex: 1 }}>Go Home</button>
-            <button className="btn-outline-gold" onClick={() => { setPdfDataUri(null); setItems([]); setSelectedCustomer(null); setCustomerSearch(''); setPaymentType('cash'); onSaleComplete(); }} style={{ flex: 1 }}>
+            <button className="btn-outline-gold" onClick={() => { setPdfDataUri(null); setSavedInvoice(null); setItems([]); setSelectedCustomer(null); setCustomerSearch(''); setPaymentType('cash'); }} style={{ flex: 1 }}>
               New Sale
             </button>
           </div>
@@ -183,35 +199,41 @@ export default function NewSale({ onBack, onSaleComplete }: Props) {
   return (
     <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem' }}>
       <div style={{ maxWidth: 600, margin: '0 auto' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.5rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
           <button className="btn-ghost" onClick={onBack} style={{ padding: '0.5rem 1rem', fontSize: '0.85rem' }}>← Back</button>
-          <h1 style={{ color: 'hsl(45 80% 52%)', fontSize: '1.3rem', fontWeight: 700 }}>New Invoice</h1>
+          <div>
+            <h1 style={{ color: 'hsl(45 80% 52%)', fontSize: '1.2rem', fontWeight: 700 }}>New Invoice</h1>
+            <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.75rem' }}>Salesman: <span style={{ color: 'hsl(45 80% 52%)', fontWeight: 600 }}>{currentUser}</span></div>
+          </div>
         </div>
 
         {/* Customer */}
-        <div className="luxury-card" style={{ marginBottom: '1rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-            <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.95rem' }}>Customer</h3>
-            <button className="btn-outline-gold" onClick={() => setShowAddCustomer(true)} style={{ padding: '0.4rem 0.8rem', fontSize: '0.78rem' }}>+ New Customer</button>
+        <div className="luxury-card" style={{ marginBottom: '0.85rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.7rem' }}>
+            <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.9rem' }}>Customer</h3>
+            <button className="btn-outline-gold" onClick={() => setShowAddCustomer(true)} style={{ padding: '0.35rem 0.7rem', fontSize: '0.75rem' }}>+ New Customer</button>
           </div>
 
           <div style={{ position: 'relative' }}>
-            <input type="text" value={selectedCustomer ? selectedCustomer.name : customerSearch}
+            <input type="text"
+              value={selectedCustomer ? selectedCustomer.name : customerSearch}
               onChange={e => { setCustomerSearch(e.target.value); setSelectedCustomer(null); setShowCustomerDropdown(true); }}
               onFocus={() => setShowCustomerDropdown(true)}
-              placeholder="Search customer..."
-              style={{ width: '100%', padding: '0.7rem', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.9rem', boxSizing: 'border-box' }} />
+              placeholder="Search or select customer..."
+              style={{ width: '100%', padding: '0.65rem', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.88rem', boxSizing: 'border-box' }} />
 
             {showCustomerDropdown && filteredCustomers.length > 0 && !selectedCustomer && (
               <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: 'hsl(0 0% 12%)', border: '1px solid hsl(45 15% 22%)', borderRadius: '0.5rem', zIndex: 100, maxHeight: 200, overflowY: 'auto', marginTop: 2 }}>
                 {filteredCustomers.map(c => (
                   <div key={c.id} onClick={() => { setSelectedCustomer(c); setCustomerSearch(''); setShowCustomerDropdown(false); }}
-                    style={{ padding: '0.65rem 0.85rem', cursor: 'pointer', borderBottom: '1px solid hsl(45 15% 15%)' }}
+                    style={{ padding: '0.6rem 0.85rem', cursor: 'pointer', borderBottom: '1px solid hsl(45 15% 15%)' }}
                     onMouseEnter={e => (e.currentTarget.style.background = 'hsl(45 80% 52% / 0.1)')}
                     onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
-                    <div style={{ color: '#fff', fontSize: '0.9rem', fontWeight: 600 }}>{c.name}</div>
-                    {c.phone && <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.78rem' }}>{c.phone}</div>}
-                    {(c.balance || 0) > 0 && <span className="badge-red" style={{ fontSize: '0.72rem' }}>Balance: {formatOMR(c.balance)}</span>}
+                    <div style={{ color: '#fff', fontSize: '0.88rem', fontWeight: 600 }}>{c.name}</div>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                      {c.phone && <span style={{ color: 'hsl(0 0% 50%)', fontSize: '0.75rem' }}>{c.phone}</span>}
+                      {(c.balance || 0) > 0 && <span className="badge-red" style={{ fontSize: '0.7rem' }}>Owes: {formatOMR(c.balance)}</span>}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -219,79 +241,74 @@ export default function NewSale({ onBack, onSaleComplete }: Props) {
           </div>
 
           {selectedCustomer && (
-            <div style={{ marginTop: '0.75rem', padding: '0.6rem 0.8rem', background: 'hsl(45 80% 52% / 0.08)', borderRadius: '0.5rem', border: '1px solid hsl(45 80% 52% / 0.25)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ marginTop: '0.65rem', padding: '0.55rem 0.75rem', background: 'hsl(45 80% 52% / 0.08)', borderRadius: '0.5rem', border: '1px solid hsl(45 80% 52% / 0.25)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <div style={{ color: 'hsl(45 80% 52%)', fontWeight: 700 }}>{selectedCustomer.name}</div>
-                {selectedCustomer.phone && <div style={{ color: 'hsl(0 0% 55%)', fontSize: '0.8rem' }}>{selectedCustomer.phone}</div>}
+                <div style={{ color: 'hsl(45 80% 52%)', fontWeight: 700, fontSize: '0.9rem' }}>{selectedCustomer.name}</div>
+                {selectedCustomer.phone && <div style={{ color: 'hsl(0 0% 55%)', fontSize: '0.78rem' }}>{selectedCustomer.phone}</div>}
               </div>
               <div style={{ textAlign: 'right' }}>
-                {(selectedCustomer.balance || 0) > 0 && <div className="badge-red">Owes: {formatOMR(selectedCustomer.balance)}</div>}
-                <button onClick={() => { setSelectedCustomer(null); setCustomerSearch(''); }} style={{ background: 'none', border: 'none', color: 'hsl(0 0% 50%)', cursor: 'pointer', fontSize: '0.78rem', marginTop: '0.25rem' }}>Change</button>
+                {(selectedCustomer.balance || 0) > 0 && <div className="badge-red" style={{ fontSize: '0.72rem' }}>Owes: {formatOMR(selectedCustomer.balance)}</div>}
+                <button onClick={() => { setSelectedCustomer(null); setCustomerSearch(''); }} style={{ background: 'none', border: 'none', color: 'hsl(0 0% 50%)', cursor: 'pointer', fontSize: '0.75rem', marginTop: '0.2rem' }}>Change</button>
               </div>
             </div>
           )}
         </div>
 
         {/* Products */}
-        <div className="luxury-card" style={{ marginBottom: '1rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-            <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.95rem' }}>Products</h3>
-            <button className="btn-outline-gold" onClick={addItem} style={{ padding: '0.4rem 0.8rem', fontSize: '0.78rem' }}>+ Add Item</button>
+        <div className="luxury-card" style={{ marginBottom: '0.85rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.7rem' }}>
+            <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.9rem' }}>Products ({items.length})</h3>
+            <button className="btn-outline-gold" onClick={addItem} style={{ padding: '0.35rem 0.7rem', fontSize: '0.75rem' }}>+ Add Item</button>
           </div>
 
           {items.length === 0 && (
-            <div style={{ textAlign: 'center', padding: '1.5rem', color: 'hsl(0 0% 40%)' }}>
-              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ margin: '0 auto 0.5rem', display: 'block' }}>
-                <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/>
-                <line x1="3" y1="6" x2="21" y2="6"/>
-                <path d="M16 10a4 4 0 0 1-8 0"/>
-              </svg>
-              <p style={{ fontSize: '0.85rem' }}>No items. Click "Add Item" to begin.</p>
+            <div style={{ textAlign: 'center', padding: '1.25rem', color: 'hsl(0 0% 40%)' }}>
+              <p style={{ fontSize: '0.82rem' }}>No items yet. Click "+ Add Item".</p>
             </div>
           )}
 
           {items.map((item, idx) => (
-            <div key={idx} style={{ background: 'hsl(0 0% 10%)', borderRadius: '0.5rem', padding: '0.85rem', marginBottom: '0.75rem', border: '1px solid hsl(45 15% 16%)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                <span style={{ color: 'hsl(0 0% 60%)', fontSize: '0.78rem', fontWeight: 600 }}>ITEM {idx + 1}</span>
-                <button onClick={() => removeItem(idx)} style={{ background: 'none', border: 'none', color: 'hsl(0 70% 60%)', cursor: 'pointer', fontSize: '1.1rem' }}>×</button>
+            <div key={idx} style={{ background: 'hsl(0 0% 10%)', borderRadius: '0.5rem', padding: '0.75rem', marginBottom: '0.6rem', border: '1px solid hsl(45 15% 16%)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
+                <span style={{ color: 'hsl(0 0% 55%)', fontSize: '0.72rem', fontWeight: 700 }}>ITEM {idx + 1}</span>
+                <button onClick={() => removeItem(idx)} style={{ background: 'none', border: 'none', color: 'hsl(0 70% 60%)', cursor: 'pointer', fontSize: '1.1rem', lineHeight: 1 }}>×</button>
               </div>
 
               <select value={item.productId} onChange={e => updateItem(idx, 'productId', e.target.value)}
-                style={{ width: '100%', padding: '0.6rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.88rem', marginBottom: '0.5rem' }}>
+                style={{ width: '100%', padding: '0.55rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
                 {products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
                 <div>
-                  <label style={{ display: 'block', color: 'hsl(0 0% 55%)', fontSize: '0.75rem', marginBottom: '0.25rem' }}>QTY</label>
+                  <label style={{ display: 'block', color: 'hsl(0 0% 50%)', fontSize: '0.7rem', marginBottom: '0.2rem' }}>QTY</label>
                   <input type="number" min="1" value={item.quantity} onChange={e => updateItem(idx, 'quantity', e.target.value)}
-                    style={{ width: '100%', padding: '0.55rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.88rem', boxSizing: 'border-box' }} />
+                    style={{ width: '100%', padding: '0.5rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.88rem', boxSizing: 'border-box' }} />
                 </div>
                 <div>
-                  <label style={{ display: 'block', color: 'hsl(0 0% 55%)', fontSize: '0.75rem', marginBottom: '0.25rem' }}>SELLING PRICE (OMR)</label>
+                  <label style={{ display: 'block', color: 'hsl(45 80% 52%)', fontSize: '0.7rem', marginBottom: '0.2rem', fontWeight: 700 }}>SELLING PRICE (OMR)</label>
                   <input type="number" min="0" step="0.001" value={item.sellingPrice} onChange={e => updateItem(idx, 'sellingPrice', e.target.value)}
-                    style={{ width: '100%', padding: '0.55rem', borderRadius: '0.4rem', border: '1px solid hsl(45 80% 52% / 0.4)', background: 'hsl(0 0% 10%)', color: 'hsl(45 80% 52%)', fontSize: '0.88rem', boxSizing: 'border-box', fontWeight: 600 }} />
+                    style={{ width: '100%', padding: '0.5rem', borderRadius: '0.4rem', border: '1px solid hsl(45 80% 52% / 0.5)', background: 'hsl(0 0% 10%)', color: 'hsl(45 80% 52%)', fontSize: '0.88rem', boxSizing: 'border-box', fontWeight: 700 }} />
                 </div>
               </div>
-              <div style={{ textAlign: 'right', marginTop: '0.5rem', color: 'hsl(45 80% 52%)', fontWeight: 700, fontSize: '0.95rem' }}>
-                {formatOMR(item.total)}
+              <div style={{ textAlign: 'right', marginTop: '0.4rem', color: 'hsl(45 80% 52%)', fontWeight: 700, fontSize: '0.9rem' }}>
+                = {formatOMR(item.total)}
               </div>
             </div>
           ))}
 
           {items.length > 0 && (
-            <div style={{ borderTop: '1px solid hsl(45 80% 52% / 0.3)', paddingTop: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ borderTop: '1px solid hsl(45 80% 52% / 0.3)', paddingTop: '0.65rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ color: 'hsl(0 0% 70%)', fontWeight: 600 }}>Total:</span>
-              <span style={{ color: 'hsl(45 80% 52%)', fontWeight: 800, fontSize: '1.15rem' }}>{formatOMR(totalAmount)}</span>
+              <span style={{ color: 'hsl(45 80% 52%)', fontWeight: 800, fontSize: '1.1rem' }}>{formatOMR(totalAmount)}</span>
             </div>
           )}
         </div>
 
         {/* Payment */}
-        <div className="luxury-card" style={{ marginBottom: '1.5rem' }}>
-          <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.95rem', marginBottom: '0.75rem' }}>Payment Type</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+        <div className="luxury-card" style={{ marginBottom: '1.25rem' }}>
+          <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.7rem' }}>Payment Type</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
             {(['cash', 'credit'] as const).map(type => (
               <button key={type} onClick={() => setPaymentType(type)} style={{
                 padding: '0.85rem', borderRadius: '0.5rem', fontWeight: 700, cursor: 'pointer', fontSize: '0.95rem',
@@ -306,9 +323,10 @@ export default function NewSale({ onBack, onSaleComplete }: Props) {
           </div>
         </div>
 
-        <button className="btn-gold" onClick={handleSave} disabled={!selectedCustomer || items.length === 0 || saving}
+        <button className="btn-gold" onClick={handleSave}
+          disabled={!selectedCustomer || items.length === 0 || saving}
           style={{ width: '100%', padding: '1rem', fontSize: '1rem', opacity: (!selectedCustomer || items.length === 0) ? 0.5 : 1 }}>
-          {saving ? 'Generating...' : 'Generate Invoice & PDF'}
+          {saving ? 'Generating PDF...' : 'Generate Invoice & PDF'}
         </button>
       </div>
 

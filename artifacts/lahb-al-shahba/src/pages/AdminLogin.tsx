@@ -1,11 +1,14 @@
 import { useState } from 'react';
+import { storage } from '../lib/storage';
 
 interface Props {
   onSuccess: () => void;
   onBack: () => void;
+  title?: string;
+  subtitle?: string;
 }
 
-export default function AdminLogin({ onSuccess, onBack }: Props) {
+export default function AdminLogin({ onSuccess, onBack, title = 'Admin Access', subtitle = 'Enter your 4-digit PIN' }: Props) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [dots, setDots] = useState<string[]>([]);
@@ -18,7 +21,7 @@ export default function AdminLogin({ onSuccess, onBack }: Props) {
     setPin(newPin);
     if (newDots.length === 4) {
       setTimeout(() => {
-        if (newPin === '1234') {
+        if (newPin === storage.getAdminPin()) {
           onSuccess();
         } else {
           setError('Incorrect PIN. Try again.');
@@ -29,9 +32,10 @@ export default function AdminLogin({ onSuccess, onBack }: Props) {
     }
   }
 
-  function handleClear() {
-    setPin('');
-    setDots([]);
+  function handleBackspace() {
+    if (dots.length === 0) return;
+    setDots(prev => prev.slice(0, -1));
+    setPin(prev => prev.slice(0, -1));
     setError('');
   }
 
@@ -52,8 +56,8 @@ export default function AdminLogin({ onSuccess, onBack }: Props) {
               <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
             </svg>
           </div>
-          <h2 style={{ color: 'hsl(45 80% 52%)', fontSize: '1.3rem', fontWeight: 700, marginBottom: '0.25rem' }}>Admin Access</h2>
-          <p style={{ color: 'hsl(0 0% 55%)', fontSize: '0.85rem' }}>Enter your 4-digit PIN</p>
+          <h2 style={{ color: 'hsl(45 80% 52%)', fontSize: '1.3rem', fontWeight: 700, marginBottom: '0.25rem' }}>{title}</h2>
+          <p style={{ color: 'hsl(0 0% 55%)', fontSize: '0.85rem' }}>{subtitle}</p>
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', margin: '1.5rem 0' }}>
@@ -73,7 +77,7 @@ export default function AdminLogin({ onSuccess, onBack }: Props) {
           {keys.flat().map((k, i) => (
             k === '' ? <div key={i} /> :
             <button key={i} onClick={() => {
-              if (k === '⌫') handleClear();
+              if (k === '⌫') handleBackspace();
               else handleDigit(k);
             }} style={{
               background: 'hsl(0 0% 12%)',

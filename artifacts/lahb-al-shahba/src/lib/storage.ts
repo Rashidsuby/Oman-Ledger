@@ -41,6 +41,12 @@ export interface Invoice {
   amountPaid: number;
   remainingBalance: number;
   date: string;
+  createdBy: string;
+}
+
+export interface SalesUser {
+  id: string;
+  name: string;
 }
 
 const KEYS = {
@@ -49,6 +55,8 @@ const KEYS = {
   PRODUCTS: 'lahb_products',
   INVOICES: 'lahb_invoices',
   INVOICE_COUNTER: 'lahb_invoice_counter',
+  ADMIN_PIN: 'lahb_admin_pin',
+  USERS: 'lahb_users',
 };
 
 function get<T>(key: string, fallback: T): T {
@@ -75,6 +83,23 @@ export const storage = {
     }),
   saveSettings: (s: BusinessSettings) => set(KEYS.SETTINGS, s),
 
+  getAdminPin: (): string => get<string>(KEYS.ADMIN_PIN, '1234'),
+  saveAdminPin: (pin: string) => set(KEYS.ADMIN_PIN, pin),
+
+  getUsers: (): SalesUser[] => get<SalesUser[]>(KEYS.USERS, []),
+  saveUsers: (u: SalesUser[]) => set(KEYS.USERS, u),
+  addUser: (name: string): SalesUser => {
+    const users = storage.getUsers();
+    const newU: SalesUser = { id: crypto.randomUUID(), name: name.trim() };
+    users.push(newU);
+    set(KEYS.USERS, users);
+    return newU;
+  },
+  deleteUser: (id: string) => {
+    const users = storage.getUsers().filter(u => u.id !== id);
+    set(KEYS.USERS, users);
+  },
+
   getCustomers: (): Customer[] => get<Customer[]>(KEYS.CUSTOMERS, []),
   saveCustomers: (c: Customer[]) => set(KEYS.CUSTOMERS, c),
   addCustomer: (c: Omit<Customer, 'id' | 'balance'>): Customer => {
@@ -100,6 +125,10 @@ export const storage = {
       set(KEYS.CUSTOMERS, customers);
     }
   },
+  deleteCustomer: (id: string) => {
+    const customers = storage.getCustomers().filter(c => c.id !== id);
+    set(KEYS.CUSTOMERS, customers);
+  },
 
   getProducts: (): Product[] => get<Product[]>(KEYS.PRODUCTS, []),
   saveProducts: (p: Product[]) => set(KEYS.PRODUCTS, p),
@@ -109,6 +138,10 @@ export const storage = {
     products.push(newP);
     set(KEYS.PRODUCTS, products);
     return newP;
+  },
+  deleteProduct: (id: string) => {
+    const products = storage.getProducts().filter(p => p.id !== id);
+    set(KEYS.PRODUCTS, products);
   },
 
   getInvoices: (): Invoice[] => get<Invoice[]>(KEYS.INVOICES, []),
@@ -122,6 +155,10 @@ export const storage = {
     invoices.push(newInv);
     set(KEYS.INVOICES, invoices);
     return newInv;
+  },
+  deleteInvoice: (id: string) => {
+    const invoices = storage.getInvoices().filter(i => i.id !== id);
+    set(KEYS.INVOICES, invoices);
   },
 
   getNextInvoiceNumber: (): number => get<number>(KEYS.INVOICE_COUNTER, 999) + 1,

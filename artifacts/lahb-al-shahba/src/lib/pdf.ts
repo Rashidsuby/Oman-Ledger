@@ -81,7 +81,7 @@ export async function generateInvoicePDF(invoice: Invoice, settings: BusinessSet
     doc.text(invoice.customerPhone, 17, y + 20);
   }
 
-  // Payment badge
+  // Payment badge + salesman
   const payBadgeX = pageW - 15;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
@@ -91,6 +91,12 @@ export async function generateInvoicePDF(invoice: Invoice, settings: BusinessSet
   } else {
     doc.setTextColor(255, 140, 80);
     doc.text('CREDIT', payBadgeX, y + 14, { align: 'right' });
+  }
+  if (invoice.createdBy) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(130, 130, 130);
+    doc.text(`Salesman: ${invoice.createdBy}`, payBadgeX, y + 20, { align: 'right' });
   }
 
   y += 30;
