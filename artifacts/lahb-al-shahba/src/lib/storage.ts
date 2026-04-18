@@ -1,0 +1,136 @@
+export interface BusinessSettings {
+  companyName: string;
+  phone: string;
+  address: string;
+  taxCR: string;
+  logo: string;
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  phone: string;
+  balance: number;
+}
+
+export interface Product {
+  id: string;
+  name: string;
+  defaultPrice: number;
+  costPrice: number;
+}
+
+export interface InvoiceItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  sellingPrice: number;
+  costPrice: number;
+  total: number;
+}
+
+export interface Invoice {
+  id: string;
+  invoiceNumber: number;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  items: InvoiceItem[];
+  paymentType: 'cash' | 'credit';
+  totalAmount: number;
+  amountPaid: number;
+  remainingBalance: number;
+  date: string;
+}
+
+const KEYS = {
+  SETTINGS: 'lahb_settings',
+  CUSTOMERS: 'lahb_customers',
+  PRODUCTS: 'lahb_products',
+  INVOICES: 'lahb_invoices',
+  INVOICE_COUNTER: 'lahb_invoice_counter',
+};
+
+function get<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function set<T>(key: string, value: T): void {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+export const storage = {
+  getSettings: (): BusinessSettings =>
+    get<BusinessSettings>(KEYS.SETTINGS, {
+      companyName: 'Lahb Al Shahba',
+      phone: '',
+      address: '',
+      taxCR: '',
+      logo: '',
+    }),
+  saveSettings: (s: BusinessSettings) => set(KEYS.SETTINGS, s),
+
+  getCustomers: (): Customer[] => get<Customer[]>(KEYS.CUSTOMERS, []),
+  saveCustomers: (c: Customer[]) => set(KEYS.CUSTOMERS, c),
+  addCustomer: (c: Omit<Customer, 'id' | 'balance'>): Customer => {
+    const customers = storage.getCustomers();
+    const newC: Customer = { ...c, id: crypto.randomUUID(), balance: 0 };
+    customers.push(newC);
+    set(KEYS.CUSTOMERS, customers);
+    return newC;
+  },
+  updateCustomerBalance: (id: string, delta: number) => {
+    const customers = storage.getCustomers();
+    const idx = customers.findIndex(c => c.id === id);
+    if (idx !== -1) {
+      customers[idx].balance = Math.max(0, (customers[idx].balance || 0) + delta);
+      set(KEYS.CUSTOMERS, customers);
+    }
+  },
+  settleDebt: (id: string) => {
+    const customers = storage.getCustomers();
+    const idx = customers.findIndex(c => c.id === id);
+    if (idx !== -1) {
+      customers[idx].balance = 0;
+      set(KEYS.CUSTOMERS, customers);
+    }
+  },
+
+  getProducts: (): Product[] => get<Product[]>(KEYS.PRODUCTS, []),
+  saveProducts: (p: Product[]) => set(KEYS.PRODUCTS, p),
+  addProduct: (p: Omit<Product, 'id'>): Product => {
+    const products = storage.getProducts();
+    const newP: Product = { ...p, id: crypto.randomUUID() };
+    products.push(newP);
+    set(KEYS.PRODUCTS, products);
+    return newP;
+  },
+
+  getInvoices: (): Invoice[] => get<Invoice[]>(KEYS.INVOICES, []),
+  saveInvoices: (inv: Invoice[]) => set(KEYS.INVOICES, inv),
+  addInvoice: (inv: Omit<Invoice, 'id' | 'invoiceNumber'>): Invoice => {
+    const invoices = storage.getInvoices();
+    const counter = get<number>(KEYS.INVOICE_COUNTER, 999);
+    const newCounter = counter + 1;
+    set(KEYS.INVOICE_COUNTER, newCounter);
+    const newInv: Invoice = { ...inv, id: crypto.randomUUID(), invoiceNumber: newCounter };
+    invoices.push(newInv);
+    set(KEYS.INVOICES, invoices);
+    return newInv;
+  },
+
+  getNextInvoiceNumber: (): number => get<number>(KEYS.INVOICE_COUNTER, 999) + 1,
+};
+
+export function formatOMR(amount: number): string {
+  return amount.toFixed(3) + ' OMR';
+}
+
+export function formatDate(dateStr: string): string {
+  return new Date(dateStr).toLocaleDateString('en-GB');
+}

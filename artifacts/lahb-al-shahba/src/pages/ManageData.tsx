@@ -1,0 +1,145 @@
+import { useState } from 'react';
+import { storage, type Customer, type Product, formatOMR } from '../lib/storage';
+
+interface Props {
+  onBack: () => void;
+}
+
+export default function ManageData({ onBack }: Props) {
+  const [tab, setTab] = useState<'customers' | 'products'>('customers');
+  const [customers, setCustomers] = useState<Customer[]>(storage.getCustomers());
+  const [products, setProducts] = useState<Product[]>(storage.getProducts());
+
+  const [newCustomer, setNewCustomer] = useState({ name: '', phone: '' });
+  const [newProduct, setNewProduct] = useState({ name: '', defaultPrice: '', costPrice: '' });
+  const [search, setSearch] = useState('');
+
+  function addCustomer() {
+    if (!newCustomer.name.trim()) return;
+    storage.addCustomer({ name: newCustomer.name.trim(), phone: newCustomer.phone.trim() });
+    setCustomers(storage.getCustomers());
+    setNewCustomer({ name: '', phone: '' });
+  }
+
+  function addProduct() {
+    if (!newProduct.name.trim()) return;
+    storage.addProduct({
+      name: newProduct.name.trim(),
+      defaultPrice: parseFloat(newProduct.defaultPrice) || 0,
+      costPrice: parseFloat(newProduct.costPrice) || 0,
+    });
+    setProducts(storage.getProducts());
+    setNewProduct({ name: '', defaultPrice: '', costPrice: '' });
+  }
+
+  function deleteCustomer(id: string) {
+    const updated = storage.getCustomers().filter(c => c.id !== id);
+    storage.saveCustomers(updated);
+    setCustomers(updated);
+  }
+
+  function deleteProduct(id: string) {
+    const updated = storage.getProducts().filter(p => p.id !== id);
+    storage.saveProducts(updated);
+    setProducts(updated);
+  }
+
+  const filteredCustomers = search ? customers.filter(c => c.name.toLowerCase().includes(search.toLowerCase()) || c.phone.includes(search)) : customers;
+  const filteredProducts = search ? products.filter(p => p.name.toLowerCase().includes(search.toLowerCase())) : products;
+
+  return (
+    <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem' }}>
+      <div style={{ maxWidth: 600, margin: '0 auto' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.5rem' }}>
+          <button className="btn-ghost" onClick={onBack} style={{ padding: '0.5rem 1rem', fontSize: '0.85rem' }}>← Back</button>
+          <h1 style={{ color: 'hsl(45 80% 52%)', fontSize: '1.3rem', fontWeight: 700 }}>Manage Data</h1>
+        </div>
+
+        <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', background: 'hsl(0 0% 8%)', padding: '4px', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 18%)' }}>
+          {(['customers', 'products'] as const).map(t => (
+            <button key={t} onClick={() => { setTab(t); setSearch(''); }} style={{
+              flex: 1, padding: '0.5rem', borderRadius: '0.4rem', border: 'none', cursor: 'pointer',
+              background: tab === t ? 'hsl(45 80% 52%)' : 'transparent',
+              color: tab === t ? 'hsl(0 0% 5%)' : 'hsl(0 0% 70%)',
+              fontWeight: tab === t ? 700 : 400, fontSize: '0.85rem', transition: 'all 0.2s', textTransform: 'capitalize'
+            }}>
+              {t} ({t === 'customers' ? customers.length : products.length})
+            </button>
+          ))}
+        </div>
+
+        <input type="text" value={search} onChange={e => setSearch(e.target.value)}
+          placeholder={`Search ${tab}...`}
+          style={{ width: '100%', padding: '0.7rem', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.9rem', boxSizing: 'border-box', marginBottom: '1rem' }} />
+
+        {tab === 'customers' && (
+          <>
+            <div className="luxury-card" style={{ marginBottom: '1rem', padding: '1rem' }}>
+              <h4 style={{ color: 'hsl(45 80% 52%)', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.75rem' }}>ADD CUSTOMER</h4>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                <input type="text" value={newCustomer.name} onChange={e => setNewCustomer(s => ({ ...s, name: e.target.value }))}
+                  placeholder="Name *"
+                  style={{ padding: '0.6rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem' }} />
+                <input type="text" value={newCustomer.phone} onChange={e => setNewCustomer(s => ({ ...s, phone: e.target.value }))}
+                  placeholder="Phone"
+                  style={{ padding: '0.6rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem' }} />
+              </div>
+              <button className="btn-gold" onClick={addCustomer} style={{ width: '100%', padding: '0.6rem' }}>Add Customer</button>
+            </div>
+
+            {filteredCustomers.map(c => (
+              <div key={c.id} className="luxury-card" style={{ marginBottom: '0.5rem', padding: '0.85rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div style={{ color: '#fff', fontWeight: 600 }}>{c.name}</div>
+                  {c.phone && <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.8rem' }}>{c.phone}</div>}
+                  {(c.balance || 0) > 0 && <span className="badge-red" style={{ marginTop: '0.2rem', display: 'inline-block' }}>Owes: {formatOMR(c.balance)}</span>}
+                </div>
+                <button onClick={() => deleteCustomer(c.id)} style={{ background: 'none', border: 'none', color: 'hsl(0 70% 60%)', cursor: 'pointer', fontSize: '1.2rem', padding: '0.25rem' }}>×</button>
+              </div>
+            ))}
+            {filteredCustomers.length === 0 && (
+              <div style={{ textAlign: 'center', padding: '2rem', color: 'hsl(0 0% 40%)' }}>No customers found</div>
+            )}
+          </>
+        )}
+
+        {tab === 'products' && (
+          <>
+            <div className="luxury-card" style={{ marginBottom: '1rem', padding: '1rem' }}>
+              <h4 style={{ color: 'hsl(45 80% 52%)', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.75rem' }}>ADD PRODUCT</h4>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                <input type="text" value={newProduct.name} onChange={e => setNewProduct(s => ({ ...s, name: e.target.value }))}
+                  placeholder="Product name *"
+                  style={{ padding: '0.6rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem' }} />
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                  <input type="number" min="0" step="0.001" value={newProduct.defaultPrice} onChange={e => setNewProduct(s => ({ ...s, defaultPrice: e.target.value }))}
+                    placeholder="Default Price (OMR)"
+                    style={{ padding: '0.6rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem' }} />
+                  <input type="number" min="0" step="0.001" value={newProduct.costPrice} onChange={e => setNewProduct(s => ({ ...s, costPrice: e.target.value }))}
+                    placeholder="Cost Price (OMR)"
+                    style={{ padding: '0.6rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem' }} />
+                </div>
+              </div>
+              <button className="btn-gold" onClick={addProduct} style={{ width: '100%', padding: '0.6rem' }}>Add Product</button>
+            </div>
+
+            {filteredProducts.map(p => (
+              <div key={p.id} className="luxury-card" style={{ marginBottom: '0.5rem', padding: '0.85rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div style={{ color: '#fff', fontWeight: 600 }}>{p.name}</div>
+                  <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.8rem', marginTop: '0.1rem' }}>
+                    Default: {formatOMR(p.defaultPrice)} | Cost: {formatOMR(p.costPrice)}
+                  </div>
+                </div>
+                <button onClick={() => deleteProduct(p.id)} style={{ background: 'none', border: 'none', color: 'hsl(0 70% 60%)', cursor: 'pointer', fontSize: '1.2rem', padding: '0.25rem' }}>×</button>
+              </div>
+            ))}
+            {filteredProducts.length === 0 && (
+              <div style={{ textAlign: 'center', padding: '2rem', color: 'hsl(0 0% 40%)' }}>No products found</div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
