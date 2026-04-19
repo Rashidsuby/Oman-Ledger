@@ -1,15 +1,5 @@
 {
-  "routes": [
-    {
-      "src": "/(.*)",
-      "dest": "/lahb-al-shahba/$1"
-    }
-  ],
-  "redirects": [
-    {
-      "source": "/",
-      "destination": "/lahb-al-shahba",
-      "permanent": true
-    }
+  "rewrites": [
+    { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
