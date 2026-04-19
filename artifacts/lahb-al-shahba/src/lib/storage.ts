@@ -1,3 +1,5 @@
+import { supabase } from './supabase';
+
 export interface BusinessSettings {
   companyName: string;
   phone: string;
@@ -57,149 +59,192 @@ export interface Expense {
   createdBy: string;
 }
 
-const KEYS = {
-  SETTINGS: 'lahb_settings',
-  CUSTOMERS: 'lahb_customers',
-  PRODUCTS: 'lahb_products',
-  INVOICES: 'lahb_invoices',
-  INVOICE_COUNTER: 'lahb_invoice_counter',
-  ADMIN_PIN: 'lahb_admin_pin',
-  USERS: 'lahb_users',
-  EXPENSES: 'lahb_expenses',
+const defaultSettings: BusinessSettings = {
+  companyName: 'Lahb Al Shahba',
+  phone: '',
+  address: '',
+  taxCR: '',
+  logo: '',
 };
 
-function get<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function set<T>(key: string, value: T): void {
-  localStorage.setItem(key, JSON.stringify(value));
-}
-
 export const storage = {
-  getSettings: (): BusinessSettings =>
-    get<BusinessSettings>(KEYS.SETTINGS, {
-      companyName: 'Lahb Al Shahba',
-      phone: '',
-      address: '',
-      taxCR: '',
-      logo: '',
-    }),
-  saveSettings: (s: BusinessSettings) => set(KEYS.SETTINGS, s),
-
-  getAdminPin: (): string => get<string>(KEYS.ADMIN_PIN, '1234'),
-  saveAdminPin: (pin: string) => set(KEYS.ADMIN_PIN, pin),
-
-  getUsers: (): SalesUser[] => get<SalesUser[]>(KEYS.USERS, []),
-  saveUsers: (u: SalesUser[]) => set(KEYS.USERS, u),
-  addUser: (name: string): SalesUser => {
-    const users = storage.getUsers();
-    const newU: SalesUser = { id: crypto.randomUUID(), name: name.trim() };
-    users.push(newU);
-    set(KEYS.USERS, users);
-    return newU;
-  },
-  deleteUser: (id: string) => {
-    const users = storage.getUsers().filter(u => u.id !== id);
-    set(KEYS.USERS, users);
+  getSettings: async (): Promise<BusinessSettings> => {
+    const { data } = await supabase.from('settings').select('company_name,phone,address,tax_cr,logo').eq('id', 1).single();
+    if (!data) return defaultSettings;
+    return {
+      companyName: data.company_name || 'Lahb Al Shahba',
+      phone: data.phone || '',
+      address: data.address || '',
+      taxCR: data.tax_cr || '',
+      logo: data.logo || '',
+    };
   },
 
-  getCustomers: (): Customer[] => get<Customer[]>(KEYS.CUSTOMERS, []),
-  saveCustomers: (c: Customer[]) => set(KEYS.CUSTOMERS, c),
-  addCustomer: (c: Omit<Customer, 'id'>): Customer => {
-    const customers = storage.getCustomers();
-    const newC: Customer = { ...c, id: crypto.randomUUID(), balance: c.balance || 0 };
-    customers.push(newC);
-    set(KEYS.CUSTOMERS, customers);
-    return newC;
-  },
-  updateCustomerBalance: (id: string, delta: number) => {
-    const customers = storage.getCustomers();
-    const idx = customers.findIndex(c => c.id === id);
-    if (idx !== -1) {
-      customers[idx].balance = Math.max(0, (customers[idx].balance || 0) + delta);
-      set(KEYS.CUSTOMERS, customers);
-    }
-  },
-  recordPayment: (id: string, amount: number) => {
-    const customers = storage.getCustomers();
-    const idx = customers.findIndex(c => c.id === id);
-    if (idx !== -1) {
-      customers[idx].balance = Math.max(0, (customers[idx].balance || 0) - amount);
-      set(KEYS.CUSTOMERS, customers);
-    }
-  },
-  settleDebt: (id: string) => {
-    const customers = storage.getCustomers();
-    const idx = customers.findIndex(c => c.id === id);
-    if (idx !== -1) {
-      customers[idx].balance = 0;
-      set(KEYS.CUSTOMERS, customers);
-    }
-  },
-  deleteCustomer: (id: string) => {
-    const customers = storage.getCustomers().filter(c => c.id !== id);
-    set(KEYS.CUSTOMERS, customers);
+  saveSettings: async (s: BusinessSettings) => {
+    await supabase.from('settings').update({
+      company_name: s.companyName,
+      phone: s.phone,
+      address: s.address,
+      tax_cr: s.taxCR,
+      logo: s.logo,
+    }).eq('id', 1);
   },
 
-  getProducts: (): Product[] => get<Product[]>(KEYS.PRODUCTS, []),
-  saveProducts: (p: Product[]) => set(KEYS.PRODUCTS, p),
-  addProduct: (p: Omit<Product, 'id'>): Product => {
-    const products = storage.getProducts();
-    const newP: Product = { ...p, id: crypto.randomUUID() };
-    products.push(newP);
-    set(KEYS.PRODUCTS, products);
-    return newP;
-  },
-  deleteProduct: (id: string) => {
-    const products = storage.getProducts().filter(p => p.id !== id);
-    set(KEYS.PRODUCTS, products);
+  getAdminPin: async (): Promise<string> => {
+    const { data } = await supabase.from('settings').select('admin_pin').eq('id', 1).single();
+    return data?.admin_pin || '1234';
   },
 
-  getInvoices: (): Invoice[] => get<Invoice[]>(KEYS.INVOICES, []),
-  saveInvoices: (inv: Invoice[]) => set(KEYS.INVOICES, inv),
-  addInvoice: (inv: Omit<Invoice, 'id' | 'invoiceNumber'>): Invoice => {
-    const invoices = storage.getInvoices();
-    const counter = get<number>(KEYS.INVOICE_COUNTER, 999);
-    const newCounter = counter + 1;
-    set(KEYS.INVOICE_COUNTER, newCounter);
-    const newInv: Invoice = { ...inv, id: crypto.randomUUID(), invoiceNumber: newCounter };
-    invoices.push(newInv);
-    set(KEYS.INVOICES, invoices);
-    return newInv;
-  },
-  deleteInvoice: (id: string) => {
-    const invoices = storage.getInvoices().filter(i => i.id !== id);
-    set(KEYS.INVOICES, invoices);
+  saveAdminPin: async (pin: string) => {
+    await supabase.from('settings').update({ admin_pin: pin }).eq('id', 1);
   },
 
-  getNextInvoiceNumber: (): number => get<number>(KEYS.INVOICE_COUNTER, 999) + 1,
+  getUsers: async (): Promise<SalesUser[]> => {
+    const { data } = await supabase.from('sales_users').select('*').order('name');
+    return data || [];
+  },
 
-  getExpenses: (): Expense[] => get<Expense[]>(KEYS.EXPENSES, []),
-  saveExpenses: (e: Expense[]) => set(KEYS.EXPENSES, e),
-  addExpense: (name: string, amount: number, createdBy: string): Expense => {
-    const expenses = storage.getExpenses();
-    const newE: Expense = {
-      id: crypto.randomUUID(),
+  addUser: async (name: string): Promise<SalesUser> => {
+    const { data } = await supabase.from('sales_users').insert({ name: name.trim() }).select().single();
+    return data!;
+  },
+
+  deleteUser: async (id: string) => {
+    await supabase.from('sales_users').delete().eq('id', id);
+  },
+
+  getCustomers: async (): Promise<Customer[]> => {
+    const { data } = await supabase.from('customers').select('*').order('name');
+    return (data || []).map(c => ({ id: c.id, name: c.name, phone: c.phone || '', balance: Number(c.balance) || 0 }));
+  },
+
+  addCustomer: async (c: Omit<Customer, 'id'>): Promise<Customer> => {
+    const { data } = await supabase.from('customers').insert({
+      name: c.name.trim(),
+      phone: c.phone?.trim() || '',
+      balance: c.balance || 0,
+    }).select().single();
+    return { id: data!.id, name: data!.name, phone: data!.phone || '', balance: Number(data!.balance) || 0 };
+  },
+
+  updateCustomerBalance: async (id: string, delta: number) => {
+    const { data: cur } = await supabase.from('customers').select('balance').eq('id', id).single();
+    const newBal = Math.max(0, Number(cur?.balance || 0) + delta);
+    await supabase.from('customers').update({ balance: newBal }).eq('id', id);
+  },
+
+  recordPayment: async (id: string, amount: number) => {
+    const { data: cur } = await supabase.from('customers').select('balance').eq('id', id).single();
+    const newBal = Math.max(0, Number(cur?.balance || 0) - amount);
+    await supabase.from('customers').update({ balance: newBal }).eq('id', id);
+    return newBal;
+  },
+
+  settleDebt: async (id: string) => {
+    await supabase.from('customers').update({ balance: 0 }).eq('id', id);
+  },
+
+  deleteCustomer: async (id: string) => {
+    await supabase.from('customers').delete().eq('id', id);
+  },
+
+  getProducts: async (): Promise<Product[]> => {
+    const { data } = await supabase.from('products').select('*').order('name');
+    return (data || []).map(p => ({ id: p.id, name: p.name, defaultPrice: Number(p.default_price) || 0, costPrice: Number(p.cost_price) || 0 }));
+  },
+
+  addProduct: async (p: Omit<Product, 'id'>): Promise<Product> => {
+    const { data } = await supabase.from('products').insert({
+      name: p.name.trim(),
+      default_price: p.defaultPrice,
+      cost_price: p.costPrice,
+    }).select().single();
+    return { id: data!.id, name: data!.name, defaultPrice: Number(data!.default_price) || 0, costPrice: Number(data!.cost_price) || 0 };
+  },
+
+  deleteProduct: async (id: string) => {
+    await supabase.from('products').delete().eq('id', id);
+  },
+
+  getInvoices: async (): Promise<Invoice[]> => {
+    const { data } = await supabase.from('invoices').select('*').order('invoice_number', { ascending: false });
+    return (data || []).map(mapInvoice);
+  },
+
+  addInvoice: async (inv: Omit<Invoice, 'id' | 'invoiceNumber'>): Promise<Invoice> => {
+    const { data: settings } = await supabase.from('settings').select('invoice_counter').eq('id', 1).single();
+    const counter = Number(settings?.invoice_counter || 999) + 1;
+    await supabase.from('settings').update({ invoice_counter: counter }).eq('id', 1);
+    const { data } = await supabase.from('invoices').insert({
+      invoice_number: counter,
+      customer_id: inv.customerId || null,
+      customer_name: inv.customerName,
+      customer_phone: inv.customerPhone || '',
+      items: inv.items,
+      payment_type: inv.paymentType,
+      total_amount: inv.totalAmount,
+      amount_paid: inv.amountPaid,
+      remaining_balance: inv.remainingBalance,
+      date: inv.date,
+      created_by: inv.createdBy || '',
+    }).select().single();
+    return mapInvoice(data!);
+  },
+
+  deleteInvoice: async (id: string) => {
+    await supabase.from('invoices').delete().eq('id', id);
+  },
+
+  getExpenses: async (): Promise<Expense[]> => {
+    const { data } = await supabase.from('expenses').select('*').order('date', { ascending: false });
+    return (data || []).map(e => ({ id: e.id, name: e.name, amount: Number(e.amount) || 0, date: e.date, createdBy: e.created_by || '' }));
+  },
+
+  addExpense: async (name: string, amount: number, createdBy: string): Promise<Expense> => {
+    const { data } = await supabase.from('expenses').insert({
       name: name.trim(),
       amount,
       date: new Date().toISOString(),
-      createdBy,
-    };
-    expenses.push(newE);
-    set(KEYS.EXPENSES, expenses);
-    return newE;
+      created_by: createdBy,
+    }).select().single();
+    return { id: data!.id, name: data!.name, amount: Number(data!.amount), date: data!.date, createdBy: data!.created_by || '' };
   },
-  deleteExpense: (id: string) => {
-    const expenses = storage.getExpenses().filter(e => e.id !== id);
-    set(KEYS.EXPENSES, expenses);
+
+  deleteExpense: async (id: string) => {
+    await supabase.from('expenses').delete().eq('id', id);
+  },
+
+  bulkAddCustomers: async (list: Omit<Customer, 'id'>[]): Promise<number> => {
+    if (list.length === 0) return 0;
+    const rows = list.map(c => ({ name: c.name.trim(), phone: c.phone?.trim() || '', balance: c.balance || 0 }));
+    const { error } = await supabase.from('customers').insert(rows);
+    return error ? 0 : list.length;
+  },
+
+  bulkAddProducts: async (list: Omit<Product, 'id'>[]): Promise<number> => {
+    if (list.length === 0) return 0;
+    const rows = list.map(p => ({ name: p.name.trim(), default_price: p.defaultPrice, cost_price: p.costPrice }));
+    const { error } = await supabase.from('products').insert(rows);
+    return error ? 0 : list.length;
   },
 };
+
+function mapInvoice(inv: Record<string, unknown>): Invoice {
+  return {
+    id: inv.id as string,
+    invoiceNumber: Number(inv.invoice_number),
+    customerId: inv.customer_id as string || '',
+    customerName: inv.customer_name as string,
+    customerPhone: inv.customer_phone as string || '',
+    items: (inv.items as InvoiceItem[]) || [],
+    paymentType: inv.payment_type as 'cash' | 'credit',
+    totalAmount: Number(inv.total_amount) || 0,
+    amountPaid: Number(inv.amount_paid) || 0,
+    remainingBalance: Number(inv.remaining_balance) || 0,
+    date: inv.date as string,
+    createdBy: inv.created_by as string || '',
+  };
+}
 
 export function formatOMR(amount: number): string {
   return amount.toFixed(3) + ' OMR';

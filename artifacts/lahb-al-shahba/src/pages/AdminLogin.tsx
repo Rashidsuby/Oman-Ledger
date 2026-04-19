@@ -12,28 +12,33 @@ export default function AdminLogin({ onSuccess, onBack, title = 'Admin Access', 
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [dots, setDots] = useState<string[]>([]);
+  const [checking, setChecking] = useState(false);
 
   function handleDigit(d: string) {
-    if (dots.length >= 4) return;
+    if (dots.length >= 4 || checking) return;
     const newDots = [...dots, d];
     setDots(newDots);
     const newPin = pin + d;
     setPin(newPin);
     if (newDots.length === 4) {
+      setChecking(true);
       setTimeout(() => {
-        if (newPin === storage.getAdminPin()) {
-          onSuccess();
-        } else {
-          setError('Incorrect PIN. Try again.');
-          setPin('');
-          setDots([]);
-        }
+        storage.getAdminPin().then(correctPin => {
+          if (newPin === correctPin) {
+            onSuccess();
+          } else {
+            setError('Incorrect PIN. Try again.');
+            setPin('');
+            setDots([]);
+            setChecking(false);
+          }
+        });
       }, 200);
     }
   }
 
   function handleBackspace() {
-    if (dots.length === 0) return;
+    if (dots.length === 0 || checking) return;
     setDots(prev => prev.slice(0, -1));
     setPin(prev => prev.slice(0, -1));
     setError('');
@@ -71,7 +76,8 @@ export default function AdminLogin({ onSuccess, onBack, title = 'Admin Access', 
           ))}
         </div>
 
-        {error && <p style={{ color: 'hsl(0 70% 60%)', fontSize: '0.82rem', marginBottom: '1rem' }}>{error}</p>}
+        {checking && <p style={{ color: 'hsl(45 80% 52%)', fontSize: '0.82rem', marginBottom: '1rem' }}>Checking...</p>}
+        {error && !checking && <p style={{ color: 'hsl(0 70% 60%)', fontSize: '0.82rem', marginBottom: '1rem' }}>{error}</p>}
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.6rem', marginBottom: '1.5rem' }}>
           {keys.flat().map((k, i) => (
@@ -79,7 +85,7 @@ export default function AdminLogin({ onSuccess, onBack, title = 'Admin Access', 
             <button key={i} onClick={() => {
               if (k === '⌫') handleBackspace();
               else handleDigit(k);
-            }} style={{
+            }} disabled={checking} style={{
               background: 'hsl(0 0% 12%)',
               border: '1px solid hsl(45 15% 18%)',
               color: k === '⌫' ? 'hsl(0 70% 60%)' : 'hsl(0 0% 97%)',
@@ -87,10 +93,11 @@ export default function AdminLogin({ onSuccess, onBack, title = 'Admin Access', 
               padding: '1rem',
               fontSize: k === '⌫' ? '1.1rem' : '1.3rem',
               fontWeight: 600,
-              cursor: 'pointer',
+              cursor: checking ? 'not-allowed' : 'pointer',
               transition: 'all 0.15s',
+              opacity: checking ? 0.6 : 1,
             }}
-            onMouseEnter={e => (e.currentTarget.style.background = 'hsl(45 80% 52% / 0.15)')}
+            onMouseEnter={e => { if (!checking) (e.currentTarget.style.background = 'hsl(45 80% 52% / 0.15)'); }}
             onMouseLeave={e => (e.currentTarget.style.background = 'hsl(0 0% 12%)')}
             >
               {k}

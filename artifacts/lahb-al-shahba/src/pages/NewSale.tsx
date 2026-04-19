@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { storage, type Customer, type Product, type InvoiceItem, formatOMR } from '../lib/storage';
 import { generateInvoicePDF } from '../lib/pdf';
 
@@ -11,10 +11,12 @@ interface Props {
 function QuickAddCustomer({ onAdd, onClose }: { onAdd: (c: Customer) => void; onClose: () => void }) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  function handleSubmit() {
-    if (!name.trim()) return;
-    const c = storage.addCustomer({ name: name.trim(), phone: phone.trim() });
+  async function handleSubmit() {
+    if (!name.trim() || saving) return;
+    setSaving(true);
+    const c = await storage.addCustomer({ name: name.trim(), phone: phone.trim(), balance: 0 });
     onAdd(c);
     onClose();
   }
@@ -35,7 +37,9 @@ function QuickAddCustomer({ onAdd, onClose }: { onAdd: (c: Customer) => void; on
         </div>
         <div style={{ display: 'flex', gap: '0.75rem' }}>
           <button className="btn-ghost" onClick={onClose} style={{ flex: 1 }}>Cancel</button>
-          <button className="btn-gold" onClick={handleSubmit} style={{ flex: 2 }}>Add Customer</button>
+          <button className="btn-gold" onClick={handleSubmit} disabled={saving} style={{ flex: 2, opacity: saving ? 0.6 : 1 }}>
+            {saving ? 'Adding...' : 'Add Customer'}
+          </button>
         </div>
       </div>
     </div>
@@ -43,8 +47,9 @@ function QuickAddCustomer({ onAdd, onClose }: { onAdd: (c: Customer) => void; on
 }
 
 export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) {
-  const [allCustomers, setAllCustomers] = useState<Customer[]>(storage.getCustomers());
-  const [products] = useState<Product[]>(storage.getProducts());
+  const [allCustomers, setAllCustomers] = useState<Customer[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loadingData, setLoadingData] = useState(true);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [customerSearch, setCustomerSearch] = useState('');
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
@@ -54,6 +59,14 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
   const [pdfDataUri, setPdfDataUri] = useState<string | null>(null);
   const [savedInvoice, setSavedInvoice] = useState<{ customerName: string; phone: string; total: number; balance: number; number: number } | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    Promise.all([storage.getCustomers(), storage.getProducts()]).then(([c, p]) => {
+      setAllCustomers(c);
+      setProducts(p);
+      setLoadingData(false);
+    });
+  }, []);
 
   const filteredCustomers = customerSearch.length > 0
     ? allCustomers.filter(c => c.name.toLowerCase().includes(customerSearch.toLowerCase()) || c.phone.includes(customerSearch))
@@ -107,13 +120,13 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
   }
 
   const handleSave = useCallback(async () => {
-    if (!selectedCustomer || items.length === 0) return;
+    if (!selectedCustomer || items.length === 0 || saving) return;
     setSaving(true);
     try {
       const existingBalance = selectedCustomer.balance || 0;
       const newBalance = paymentType === 'credit' ? existingBalance + totalAmount : existingBalance;
 
-      const invoice = storage.addInvoice({
+      const invoice = await storage.addInvoice({
         customerId: selectedCustomer.id,
         customerName: selectedCustomer.name,
         customerPhone: selectedCustomer.phone,
@@ -127,7 +140,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
       });
 
       if (paymentType === 'credit') {
-        storage.updateCustomerBalance(selectedCustomer.id, totalAmount);
+        await storage.updateCustomerBalance(selectedCustomer.id, totalAmount);
       }
 
       setSavedInvoice({
@@ -138,7 +151,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
         number: invoice.invoiceNumber,
       });
 
-      const settings = storage.getSettings();
+      const settings = await storage.getSettings();
       const uri = await generateInvoicePDF(invoice, settings, newBalance);
       setPdfDataUri(uri);
     } catch (e) {
@@ -147,6 +160,14 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
       setSaving(false);
     }
   }, [selectedCustomer, items, paymentType, totalAmount, currentUser]);
+
+  if (loadingData) {
+    return (
+      <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ color: 'hsl(45 80% 52%)', fontSize: '0.9rem' }}>Loading...</div>
+      </div>
+    );
+  }
 
   if (pdfDataUri && savedInvoice) {
     const whatsappMsg = encodeURIComponent(`Hello ${savedInvoice.customerName}, please find your invoice attached.`);
@@ -207,7 +228,6 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
           </div>
         </div>
 
-        {/* Customer */}
         <div className="luxury-card" style={{ marginBottom: '0.85rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.7rem' }}>
             <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.9rem' }}>Customer</h3>
@@ -254,7 +274,6 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
           )}
         </div>
 
-        {/* Products */}
         <div className="luxury-card" style={{ marginBottom: '0.85rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.7rem' }}>
             <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.9rem' }}>Products ({items.length})</h3>
@@ -305,7 +324,6 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
           )}
         </div>
 
-        {/* Payment */}
         <div className="luxury-card" style={{ marginBottom: '1.25rem' }}>
           <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.7rem' }}>Payment Type</h3>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
@@ -332,7 +350,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
 
       {showAddCustomer && (
         <QuickAddCustomer
-          onAdd={c => { setAllCustomers(storage.getCustomers()); setSelectedCustomer(c); setCustomerSearch(''); }}
+          onAdd={c => { setAllCustomers(prev => [...prev, c]); setSelectedCustomer(c); setCustomerSearch(''); }}
           onClose={() => setShowAddCustomer(false)}
         />
       )}

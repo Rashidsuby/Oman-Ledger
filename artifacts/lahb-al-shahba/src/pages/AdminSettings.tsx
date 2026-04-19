@@ -1,6 +1,6 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import Papa from 'papaparse';
-import { storage, type BusinessSettings, type SalesUser } from '../lib/storage';
+import { storage, type BusinessSettings, type SalesUser, type Customer, type Product, type Invoice } from '../lib/storage';
 
 interface Props {
   onBack: () => void;
@@ -10,27 +10,30 @@ function PinConfirmModal({ onConfirm, onClose, title }: { onConfirm: () => void;
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [dots, setDots] = useState<string[]>([]);
+  const [checking, setChecking] = useState(false);
 
   function handleDigit(d: string) {
-    if (dots.length >= 4) return;
+    if (dots.length >= 4 || checking) return;
     const newDots = [...dots, d];
     setDots(newDots);
     const newPin = pin + d;
     setPin(newPin);
     if (newDots.length === 4) {
-      setTimeout(() => {
-        if (newPin === storage.getAdminPin()) {
+      setChecking(true);
+      storage.getAdminPin().then(correctPin => {
+        if (newPin === correctPin) {
           onConfirm();
         } else {
           setError('Incorrect PIN');
           setPin(''); setDots([]);
+          setChecking(false);
         }
-      }, 200);
+      });
     }
   }
 
   function handleBackspace() {
-    if (dots.length === 0) return;
+    if (dots.length === 0 || checking) return;
     setDots(prev => prev.slice(0, -1));
     setPin(prev => prev.slice(0, -1));
     setError('');
@@ -48,13 +51,15 @@ function PinConfirmModal({ onConfirm, onClose, title }: { onConfirm: () => void;
             <div key={i} style={{ width: 12, height: 12, borderRadius: '50%', background: i < dots.length ? 'hsl(45 80% 52%)' : 'hsl(45 15% 22%)', transition: 'background 0.15s' }} />
           ))}
         </div>
-        {error && <p style={{ color: 'hsl(0 70% 60%)', fontSize: '0.78rem', marginBottom: '0.5rem' }}>{error}</p>}
+        {checking && <p style={{ color: 'hsl(45 80% 52%)', fontSize: '0.78rem', marginBottom: '0.5rem' }}>Checking...</p>}
+        {error && !checking && <p style={{ color: 'hsl(0 70% 60%)', fontSize: '0.78rem', marginBottom: '0.5rem' }}>{error}</p>}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.4rem', marginBottom: '1rem' }}>
           {keys.flat().map((k, i) => (
             k === '' ? <div key={i} /> :
             <button key={i} onClick={() => k === '⌫' ? handleBackspace() : handleDigit(k)}
-              style={{ background: 'hsl(0 0% 12%)', border: '1px solid hsl(45 15% 18%)', color: k === '⌫' ? 'hsl(0 70% 60%)' : '#fff', borderRadius: '0.4rem', padding: '0.75rem', fontSize: '1rem', fontWeight: 600, cursor: 'pointer' }}
-              onMouseEnter={e => (e.currentTarget.style.background = 'hsl(45 80% 52% / 0.15)')}
+              disabled={checking}
+              style={{ background: 'hsl(0 0% 12%)', border: '1px solid hsl(45 15% 18%)', color: k === '⌫' ? 'hsl(0 70% 60%)' : '#fff', borderRadius: '0.4rem', padding: '0.75rem', fontSize: '1rem', fontWeight: 600, cursor: checking ? 'not-allowed' : 'pointer', opacity: checking ? 0.6 : 1 }}
+              onMouseEnter={e => { if (!checking) (e.currentTarget.style.background = 'hsl(45 80% 52% / 0.15)'); }}
               onMouseLeave={e => (e.currentTarget.style.background = 'hsl(0 0% 12%)')}
             >{k}</button>
           ))}
@@ -66,32 +71,48 @@ function PinConfirmModal({ onConfirm, onClose, title }: { onConfirm: () => void;
 }
 
 export default function AdminSettings({ onBack }: Props) {
-  const [settings, setSettings] = useState<BusinessSettings>(storage.getSettings());
+  const [settings, setSettings] = useState<BusinessSettings>({ companyName: 'Lahb Al Shahba', phone: '', address: '', taxCR: '', logo: '' });
   const [tab, setTab] = useState<'business' | 'users' | 'security' | 'delete' | 'csv'>('business');
   const [saved, setSaved] = useState(false);
+  const [loading, setLoading] = useState(true);
   const logoRef = useRef<HTMLInputElement>(null);
   const csvCustomerRef = useRef<HTMLInputElement>(null);
   const csvProductRef = useRef<HTMLInputElement>(null);
   const [csvMsg, setCsvMsg] = useState('');
+  const [csvWorking, setCsvWorking] = useState(false);
 
-  // Users state
-  const [users, setUsers] = useState<SalesUser[]>(storage.getUsers());
+  const [users, setUsers] = useState<SalesUser[]>([]);
   const [newUserName, setNewUserName] = useState('');
 
-  // Security state
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [pinMsg, setPinMsg] = useState('');
   const [pinError, setPinError] = useState('');
 
-  // Delete state
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'invoice' | 'customer' | 'product'; id: string; label: string } | null>(null);
   const [showPinConfirm, setShowPinConfirm] = useState(false);
-  const [invoices, setInvoices] = useState(storage.getInvoices());
-  const [customers, setCustomers] = useState(storage.getCustomers());
-  const [products, setProducts] = useState(storage.getProducts());
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
   const [deleteTab, setDeleteTab] = useState<'invoices' | 'customers' | 'products'>('invoices');
   const [deleteSearch, setDeleteSearch] = useState('');
+
+  useEffect(() => {
+    Promise.all([
+      storage.getSettings(),
+      storage.getUsers(),
+      storage.getInvoices(),
+      storage.getCustomers(),
+      storage.getProducts(),
+    ]).then(([s, u, inv, c, p]) => {
+      setSettings(s);
+      setUsers(u);
+      setInvoices(inv);
+      setCustomers(c);
+      setProducts(p);
+      setLoading(false);
+    });
+  }, []);
 
   function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -101,69 +122,77 @@ export default function AdminSettings({ onBack }: Props) {
     reader.readAsDataURL(file);
   }
 
-  function handleSave() {
-    storage.saveSettings(settings);
+  async function handleSave() {
+    await storage.saveSettings(settings);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   }
 
-  function handleCustomerCSV(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleCustomerCSV(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    setCsvWorking(true);
     Papa.parse(file, {
       header: true, skipEmptyLines: true,
-      complete: (results) => {
+      complete: async (results) => {
         const rows = results.data as Record<string, string>[];
-        const existing = storage.getCustomers();
-        let added = 0;
+        const toAdd: { name: string; phone: string; balance: number }[] = [];
         rows.forEach(row => {
           const name = row['name'] || row['Name'] || row['NAME'] || '';
           const phone = row['phone'] || row['Phone'] || row['PHONE'] || '';
           const balance = parseFloat(row['balance'] || row['Balance'] || row['openingBalance'] || row['opening_balance'] || '0') || 0;
-          if (name) { existing.push({ id: crypto.randomUUID(), name, phone, balance }); added++; }
+          if (name) toAdd.push({ name, phone, balance });
         });
-        storage.saveCustomers(existing);
+        const added = await storage.bulkAddCustomers(toAdd);
+        const updated = await storage.getCustomers();
+        setCustomers(updated);
         setCsvMsg(`Added ${added} customers`);
+        setCsvWorking(false);
         setTimeout(() => setCsvMsg(''), 3000);
+        if (csvCustomerRef.current) csvCustomerRef.current.value = '';
       }
     });
   }
 
-  function handleProductCSV(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleProductCSV(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    setCsvWorking(true);
     Papa.parse(file, {
       header: true, skipEmptyLines: true,
-      complete: (results) => {
+      complete: async (results) => {
         const rows = results.data as Record<string, string>[];
-        const existing = storage.getProducts();
-        let added = 0;
+        const toAdd: { name: string; defaultPrice: number; costPrice: number }[] = [];
         rows.forEach(row => {
           const name = row['name'] || row['Name'] || row['NAME'] || '';
-          const defaultPrice = parseFloat(row['price'] || row['Price'] || row['defaultPrice'] || '0');
-          const costPrice = parseFloat(row['cost'] || row['Cost'] || row['costPrice'] || '0');
-          if (name) { existing.push({ id: crypto.randomUUID(), name, defaultPrice: defaultPrice || 0, costPrice: costPrice || 0 }); added++; }
+          const defaultPrice = parseFloat(row['price'] || row['Price'] || row['defaultPrice'] || '0') || 0;
+          const costPrice = parseFloat(row['cost'] || row['Cost'] || row['costPrice'] || '0') || 0;
+          if (name) toAdd.push({ name, defaultPrice, costPrice });
         });
-        storage.saveProducts(existing);
+        const added = await storage.bulkAddProducts(toAdd);
+        const updated = await storage.getProducts();
+        setProducts(updated);
         setCsvMsg(`Added ${added} products`);
+        setCsvWorking(false);
         setTimeout(() => setCsvMsg(''), 3000);
+        if (csvProductRef.current) csvProductRef.current.value = '';
       }
     });
   }
 
-  function handleAddUser() {
+  async function handleAddUser() {
     if (!newUserName.trim()) return;
-    storage.addUser(newUserName.trim());
-    setUsers(storage.getUsers());
+    const u = await storage.addUser(newUserName.trim());
+    setUsers(prev => [...prev, u]);
     setNewUserName('');
   }
 
-  function handleDeleteUser(id: string) {
-    storage.deleteUser(id);
-    setUsers(storage.getUsers());
+  async function handleDeleteUser(id: string) {
+    await storage.deleteUser(id);
+    setUsers(prev => prev.filter(u => u.id !== id));
   }
 
-  function handleChangePin() {
+  async function handleChangePin() {
     setPinError('');
     if (newPin.length !== 4 || !/^\d{4}$/.test(newPin)) {
       setPinError('PIN must be exactly 4 digits');
@@ -173,7 +202,7 @@ export default function AdminSettings({ onBack }: Props) {
       setPinError('PINs do not match');
       return;
     }
-    storage.saveAdminPin(newPin);
+    await storage.saveAdminPin(newPin);
     setPinMsg('PIN changed successfully!');
     setNewPin(''); setConfirmPin('');
     setTimeout(() => setPinMsg(''), 3000);
@@ -184,17 +213,17 @@ export default function AdminSettings({ onBack }: Props) {
     setShowPinConfirm(true);
   }
 
-  function executeDelete() {
+  async function executeDelete() {
     if (!deleteTarget) return;
     if (deleteTarget.type === 'invoice') {
-      storage.deleteInvoice(deleteTarget.id);
-      setInvoices(storage.getInvoices());
+      await storage.deleteInvoice(deleteTarget.id);
+      setInvoices(prev => prev.filter(i => i.id !== deleteTarget.id));
     } else if (deleteTarget.type === 'customer') {
-      storage.deleteCustomer(deleteTarget.id);
-      setCustomers(storage.getCustomers());
+      await storage.deleteCustomer(deleteTarget.id);
+      setCustomers(prev => prev.filter(c => c.id !== deleteTarget.id));
     } else if (deleteTarget.type === 'product') {
-      storage.deleteProduct(deleteTarget.id);
-      setProducts(storage.getProducts());
+      await storage.deleteProduct(deleteTarget.id);
+      setProducts(prev => prev.filter(p => p.id !== deleteTarget.id));
     }
     setDeleteTarget(null);
     setShowPinConfirm(false);
@@ -212,6 +241,14 @@ export default function AdminSettings({ onBack }: Props) {
   const filteredCustomers = deleteSearch ? customers.filter(c => c.name.toLowerCase().includes(deleteSearch.toLowerCase())) : customers;
   const filteredProducts = deleteSearch ? products.filter(p => p.name.toLowerCase().includes(deleteSearch.toLowerCase())) : products;
 
+  if (loading) {
+    return (
+      <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ color: 'hsl(45 80% 52%)', fontSize: '0.9rem' }}>Loading settings...</div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem' }}>
       <div style={{ maxWidth: 600, margin: '0 auto' }}>
@@ -220,7 +257,6 @@ export default function AdminSettings({ onBack }: Props) {
           <h1 style={{ color: 'hsl(45 80% 52%)', fontSize: '1.2rem', fontWeight: 700 }}>Business Settings</h1>
         </div>
 
-        {/* Tab Bar */}
         <div style={{ display: 'flex', gap: '0.3rem', marginBottom: '1.25rem', background: 'hsl(0 0% 8%)', padding: '4px', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 18%)', overflowX: 'auto' }}>
           {TABS.map(t => (
             <button key={t.key} onClick={() => { setTab(t.key); setDeleteSearch(''); }} style={{
@@ -235,7 +271,6 @@ export default function AdminSettings({ onBack }: Props) {
           ))}
         </div>
 
-        {/* Business Tab */}
         {tab === 'business' && (
           <div className="luxury-card">
             <h3 style={{ color: 'hsl(45 80% 52%)', fontWeight: 700, marginBottom: '1.25rem', fontSize: '1rem' }}>Business Information</h3>
@@ -279,7 +314,6 @@ export default function AdminSettings({ onBack }: Props) {
           </div>
         )}
 
-        {/* Users Tab */}
         {tab === 'users' && (
           <div className="luxury-card">
             <h3 style={{ color: 'hsl(45 80% 52%)', fontWeight: 700, marginBottom: '1rem', fontSize: '1rem' }}>Manage Salesmen</h3>
@@ -316,7 +350,6 @@ export default function AdminSettings({ onBack }: Props) {
           </div>
         )}
 
-        {/* Security Tab */}
         {tab === 'security' && (
           <div className="luxury-card">
             <h3 style={{ color: 'hsl(45 80% 52%)', fontWeight: 700, marginBottom: '1rem', fontSize: '1rem' }}>Change Admin PIN</h3>
@@ -351,7 +384,6 @@ export default function AdminSettings({ onBack }: Props) {
           </div>
         )}
 
-        {/* Delete Tab */}
         {tab === 'delete' && (
           <div>
             <div style={{ background: 'hsl(0 70% 50% / 0.1)', border: '1px solid hsl(0 70% 50% / 0.3)', borderRadius: '0.5rem', padding: '0.6rem 0.9rem', marginBottom: '1rem', fontSize: '0.8rem', color: 'hsl(0 70% 65%)' }}>
@@ -435,22 +467,31 @@ export default function AdminSettings({ onBack }: Props) {
           </div>
         )}
 
-        {/* CSV Tab */}
         {tab === 'csv' && (
           <div>
             <div className="luxury-card" style={{ marginBottom: '1rem' }}>
               <h3 style={{ color: 'hsl(45 80% 52%)', fontWeight: 700, marginBottom: '0.75rem', fontSize: '0.95rem' }}>Import Customers</h3>
               <p style={{ color: 'hsl(0 0% 55%)', fontSize: '0.8rem', marginBottom: '1rem' }}>Headers: <code style={{ color: 'hsl(45 80% 52%)' }}>name, phone, balance</code> (balance = opening balance in OMR)</p>
               <input ref={csvCustomerRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={handleCustomerCSV} />
-              <button className="btn-gold" onClick={() => csvCustomerRef.current?.click()} style={{ width: '100%' }}>Upload Customers CSV</button>
+              <button className="btn-outline-gold" onClick={() => csvCustomerRef.current?.click()} disabled={csvWorking} style={{ width: '100%', opacity: csvWorking ? 0.6 : 1 }}>
+                {csvWorking ? 'Importing...' : 'Choose Customer CSV'}
+              </button>
             </div>
-            <div className="luxury-card">
+
+            <div className="luxury-card" style={{ marginBottom: '1rem' }}>
               <h3 style={{ color: 'hsl(45 80% 52%)', fontWeight: 700, marginBottom: '0.75rem', fontSize: '0.95rem' }}>Import Products</h3>
               <p style={{ color: 'hsl(0 0% 55%)', fontSize: '0.8rem', marginBottom: '1rem' }}>Headers: <code style={{ color: 'hsl(45 80% 52%)' }}>name, price, cost</code></p>
               <input ref={csvProductRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={handleProductCSV} />
-              <button className="btn-gold" onClick={() => csvProductRef.current?.click()} style={{ width: '100%' }}>Upload Products CSV</button>
+              <button className="btn-outline-gold" onClick={() => csvProductRef.current?.click()} disabled={csvWorking} style={{ width: '100%', opacity: csvWorking ? 0.6 : 1 }}>
+                {csvWorking ? 'Importing...' : 'Choose Product CSV'}
+              </button>
             </div>
-            {csvMsg && <p style={{ color: 'hsl(120 60% 55%)', fontSize: '0.85rem', textAlign: 'center', marginTop: '1rem' }}>{csvMsg}</p>}
+
+            {csvMsg && (
+              <div style={{ background: 'hsl(120 50% 40% / 0.15)', border: '1px solid hsl(120 60% 55% / 0.3)', borderRadius: '0.5rem', padding: '0.75rem', color: 'hsl(120 60% 55%)', fontSize: '0.85rem', textAlign: 'center' }}>
+                {csvMsg}
+              </div>
+            )}
           </div>
         )}
       </div>

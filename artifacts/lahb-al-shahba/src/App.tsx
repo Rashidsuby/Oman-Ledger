@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { storage, formatOMR, toDateKey, type SalesUser, type Expense } from './lib/storage';
+import { useState, useEffect } from 'react';
+import { storage, formatOMR, toDateKey, type SalesUser, type Expense, type Customer, type Invoice, type BusinessSettings } from './lib/storage';
 import AdminLogin from './pages/AdminLogin';
 import AdminSettings from './pages/AdminSettings';
 import NewSale from './pages/NewSale';
@@ -11,13 +11,30 @@ import './index.css';
 type Page = 'home' | 'admin-login' | 'admin-settings' | 'new-sale' | 'ledger' | 'profit-report' | 'manage-data';
 
 function SelectUserModal({ onSelect, onClose }: { onSelect: (user: SalesUser) => void; onClose: () => void }) {
-  const users = storage.getUsers();
+  const [users, setUsers] = useState<SalesUser[]>([]);
   const [guestName, setGuestName] = useState('');
-  const [mode, setMode] = useState<'list' | 'guest'>(users.length > 0 ? 'list' : 'guest');
+  const [mode, setMode] = useState<'list' | 'guest' | 'loading'>('loading');
+
+  useEffect(() => {
+    storage.getUsers().then(u => {
+      setUsers(u);
+      setMode(u.length > 0 ? 'list' : 'guest');
+    });
+  }, []);
 
   function handleGuest() {
     const name = guestName.trim() || 'Guest';
     onSelect({ id: 'guest', name });
+  }
+
+  if (mode === 'loading') {
+    return (
+      <div className="modal-overlay">
+        <div className="modal-box" style={{ maxWidth: 380, textAlign: 'center', padding: '2rem' }}>
+          <div style={{ color: 'hsl(45 80% 52%)', fontSize: '0.9rem' }}>Loading...</div>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -81,10 +98,12 @@ function AddExpenseModal({ currentUser, onClose, onSaved }: { currentUser: strin
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  function handleSave() {
-    if (!name.trim() || !parseFloat(amount)) return;
-    storage.addExpense(name.trim(), parseFloat(amount), currentUser);
+  async function handleSave() {
+    if (!name.trim() || !parseFloat(amount) || saving) return;
+    setSaving(true);
+    await storage.addExpense(name.trim(), parseFloat(amount), currentUser);
     setSaved(true);
     setTimeout(() => {
       onSaved();
@@ -123,9 +142,9 @@ function AddExpenseModal({ currentUser, onClose, onSaved }: { currentUser: strin
         <div style={{ display: 'flex', gap: '0.65rem' }}>
           <button className="btn-ghost" onClick={onClose} style={{ flex: 1 }}>Cancel</button>
           <button className="btn-gold" onClick={handleSave}
-            disabled={!name.trim() || !parseFloat(amount)}
+            disabled={!name.trim() || !parseFloat(amount) || saving}
             style={{ flex: 2, opacity: (!name.trim() || !parseFloat(amount)) ? 0.5 : 1 }}>
-            {saved ? 'Saved!' : 'Save Expense'}
+            {saved ? 'Saved!' : saving ? 'Saving...' : 'Save Expense'}
           </button>
         </div>
       </div>
@@ -134,40 +153,41 @@ function AddExpenseModal({ currentUser, onClose, onSaved }: { currentUser: strin
 }
 
 function HomePage({
-  isAdmin,
-  currentUser,
-  onNavigate,
-  onAdminLogin,
-  onAdminLogout,
-  onSelectUser,
-  onStartSale,
+  isAdmin, currentUser, onNavigate, onAdminLogin, onAdminLogout, onSelectUser, onStartSale,
 }: {
-  isAdmin: boolean;
-  currentUser: SalesUser | null;
-  onNavigate: (page: Page) => void;
-  onAdminLogin: () => void;
-  onAdminLogout: () => void;
-  onSelectUser: () => void;
-  onStartSale: () => void;
+  isAdmin: boolean; currentUser: SalesUser | null;
+  onNavigate: (page: Page) => void; onAdminLogin: () => void; onAdminLogout: () => void;
+  onSelectUser: () => void; onStartSale: () => void;
 }) {
-  const settings = storage.getSettings();
+  const [settings, setSettings] = useState<BusinessSettings>({ companyName: 'Lahb Al Shahba', phone: '', address: '', taxCR: '', logo: '' });
   const today = new Date().toISOString().slice(0, 10);
   const [selectedDate, setSelectedDate] = useState<string>(today);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
-  const [, forceRefresh] = useState(0);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [allInvoices, setAllInvoices] = useState<Invoice[]>([]);
+  const [allExpenses, setAllExpenses] = useState<Expense[]>([]);
 
-  const customers = storage.getCustomers();
+  useEffect(() => {
+    Promise.all([
+      storage.getSettings(),
+      storage.getCustomers(),
+      storage.getInvoices(),
+      storage.getExpenses(),
+    ]).then(([s, c, inv, exp]) => {
+      setSettings(s);
+      setCustomers(c);
+      setAllInvoices(inv);
+      setAllExpenses(exp);
+    });
+  }, [refreshKey]);
+
   const totalDebt = customers.reduce((s, c) => s + (c.balance || 0), 0);
-
-  const allInvoices = storage.getInvoices();
   const dayInvoices = allInvoices.filter(inv => toDateKey(inv.date) === selectedDate);
   const dayRevenue = dayInvoices.reduce((s, i) => s + i.totalAmount, 0);
-
-  const allExpenses = storage.getExpenses();
   const dayExpenses = allExpenses.filter(e => toDateKey(e.date) === selectedDate);
   const dayExpenseTotal = dayExpenses.reduce((s, e) => s + e.amount, 0);
   const dayNet = dayRevenue - dayExpenseTotal;
-
   const isToday = selectedDate === today;
 
   const adminActions = [
@@ -198,7 +218,6 @@ function HomePage({
   return (
     <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem' }}>
       <div style={{ maxWidth: 480, margin: '0 auto' }}>
-        {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', paddingBottom: '0.75rem', borderBottom: '1px solid hsl(45 15% 18%)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
             {settings.logo && (
@@ -227,7 +246,6 @@ function HomePage({
           </div>
         )}
 
-        {/* Active Salesman Banner */}
         {currentUser ? (
           <div style={{ background: 'hsl(0 0% 10%)', border: '1px solid hsl(45 15% 20%)', borderRadius: '0.5rem', padding: '0.5rem 0.8rem', marginBottom: '0.9rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
@@ -248,7 +266,6 @@ function HomePage({
           </div>
         )}
 
-        {/* Date Filter */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem', padding: '0.55rem 0.8rem', background: 'hsl(0 0% 8%)', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 18%)' }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="hsl(45 80% 52%)" strokeWidth="2">
             <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
@@ -266,7 +283,6 @@ function HomePage({
           )}
         </div>
 
-        {/* Stats Grid */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.55rem', marginBottom: '0.55rem' }}>
           <div className="luxury-card" style={{ padding: '0.8rem' }}>
             <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.65rem', marginBottom: '0.2rem', letterSpacing: '0.06em' }}>{isToday ? "TODAY'S" : selectedDate.slice(5)} SALES</div>
@@ -292,7 +308,6 @@ function HomePage({
           </div>
         </div>
 
-        {/* Salesman Portal */}
         <div style={{ marginBottom: '1.1rem' }}>
           <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.1em', marginBottom: '0.6rem' }}>SALESMAN PORTAL</div>
 
@@ -336,7 +351,6 @@ function HomePage({
           </div>
         </div>
 
-        {/* Today's Expenses List */}
         {dayExpenses.length > 0 && (
           <div style={{ marginBottom: '1rem' }}>
             <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.1em', marginBottom: '0.5rem' }}>
@@ -354,7 +368,6 @@ function HomePage({
           </div>
         )}
 
-        {/* Admin Only */}
         {isAdmin && (
           <div>
             <div style={{ color: 'hsl(45 80% 52%)', fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.1em', marginBottom: '0.6rem' }}>ADMIN ONLY</div>
@@ -381,7 +394,7 @@ function HomePage({
         <AddExpenseModal
           currentUser={currentUser?.name || 'Unknown'}
           onClose={() => setShowExpenseModal(false)}
-          onSaved={() => forceRefresh(n => n + 1)}
+          onSaved={() => setRefreshKey(n => n + 1)}
         />
       )}
     </div>
@@ -433,7 +446,7 @@ export default function App() {
       <NewSale
         onBack={goHome}
         onSaleComplete={goHome}
-        currentUser={currentUser?.name || 'Unknown'}
+        currentUser={currentUser?.name || 'Guest'}
       />
     );
   }
@@ -455,7 +468,7 @@ export default function App() {
       <HomePage
         isAdmin={isAdmin}
         currentUser={currentUser}
-        onNavigate={p => setPage(p)}
+        onNavigate={setPage}
         onAdminLogin={() => setPage('admin-login')}
         onAdminLogout={() => setIsAdmin(false)}
         onSelectUser={() => setShowUserSelect(true)}

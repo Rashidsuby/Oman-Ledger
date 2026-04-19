@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { storage, type Customer, type Invoice, formatOMR, formatDate } from '../lib/storage';
 
 interface Props {
@@ -7,16 +7,24 @@ interface Props {
 }
 
 export default function Ledger({ isAdmin, onBack }: Props) {
-  const [customers, setCustomers] = useState<Customer[]>(storage.getCustomers());
-  const [invoices] = useState<Invoice[]>(storage.getInvoices());
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [loading, setLoading] = useState(true);
   const [settleConfirm, setSettleConfirm] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
-
-  // Partial payment state
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentConfirm, setPaymentConfirm] = useState<string | null>(null);
   const [paymentMsg, setPaymentMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    Promise.all([storage.getCustomers(), storage.getInvoices()]).then(([c, inv]) => {
+      setCustomers(c);
+      setInvoices(inv);
+      setLoading(false);
+    });
+  }, []);
 
   const totalDebt = customers.reduce((s, c) => s + (c.balance || 0), 0);
   const debtors = customers.filter(c => (c.balance || 0) > 0);
@@ -25,37 +33,44 @@ export default function Ledger({ isAdmin, onBack }: Props) {
     ? debtors.filter(c => c.name.toLowerCase().includes(search.toLowerCase()) || c.phone.includes(search))
     : debtors;
 
-  function handleSettle(id: string) {
-    storage.settleDebt(id);
-    setCustomers(storage.getCustomers());
+  async function handleSettle(id: string) {
+    if (busy) return;
+    setBusy(true);
+    await storage.settleDebt(id);
+    setCustomers(prev => prev.map(c => c.id === id ? { ...c, balance: 0 } : c));
     setSettleConfirm(null);
-    if (selectedCustomer?.id === id) {
-      const updated = storage.getCustomers().find(c => c.id === id);
-      if (updated) setSelectedCustomer(updated);
-    }
+    if (selectedCustomer?.id === id) setSelectedCustomer(prev => prev ? { ...prev, balance: 0 } : null);
+    setBusy(false);
   }
 
-  function handlePartialPayment(id: string) {
+  async function handlePartialPayment(id: string) {
     const amount = parseFloat(paymentAmount);
-    if (!amount || amount <= 0) return;
+    if (!amount || amount <= 0 || busy) return;
     const customer = customers.find(c => c.id === id);
     if (!customer) return;
     const actual = Math.min(amount, customer.balance || 0);
-    storage.recordPayment(id, actual);
-    setCustomers(storage.getCustomers());
+    setBusy(true);
+    const newBalance = await storage.recordPayment(id, actual);
+    setCustomers(prev => prev.map(c => c.id === id ? { ...c, balance: newBalance } : c));
     setPaymentAmount('');
     setPaymentConfirm(null);
     setPaymentMsg(`Recorded payment of ${formatOMR(actual)}`);
+    if (selectedCustomer?.id === id) setSelectedCustomer(prev => prev ? { ...prev, balance: newBalance } : null);
+    setBusy(false);
     setTimeout(() => setPaymentMsg(''), 3000);
-    if (selectedCustomer?.id === id) {
-      const updated = storage.getCustomers().find(c => c.id === id);
-      if (updated) setSelectedCustomer(updated);
-    }
   }
 
   const customerInvoices = selectedCustomer
     ? invoices.filter(inv => inv.customerId === selectedCustomer.id)
     : [];
+
+  if (loading) {
+    return (
+      <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ color: 'hsl(45 80% 52%)', fontSize: '0.9rem' }}>Loading ledger...</div>
+      </div>
+    );
+  }
 
   if (selectedCustomer) {
     const current = customers.find(c => c.id === selectedCustomer.id) || selectedCustomer;
@@ -75,7 +90,6 @@ export default function Ledger({ isAdmin, onBack }: Props) {
             </div>
           )}
 
-          {/* Balance card */}
           <div className="luxury-card" style={{ marginBottom: '1rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <div>
@@ -92,7 +106,6 @@ export default function Ledger({ isAdmin, onBack }: Props) {
               )}
             </div>
 
-            {/* Partial Payment */}
             {isAdmin && (current?.balance || 0) > 0 && (
               <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid hsl(45 15% 18%)' }}>
                 <div style={{ color: 'hsl(0 0% 60%)', fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.06em', marginBottom: '0.5rem' }}>RECORD PARTIAL PAYMENT</div>
@@ -111,7 +124,7 @@ export default function Ledger({ isAdmin, onBack }: Props) {
                   </div>
                   <button className="btn-gold"
                     onClick={() => setPaymentConfirm(selectedCustomer.id)}
-                    disabled={!payAmt || payAmt <= 0}
+                    disabled={!payAmt || payAmt <= 0 || busy}
                     style={{ padding: '0.6rem 1rem', whiteSpace: 'nowrap', opacity: (!payAmt || payAmt <= 0) ? 0.5 : 1 }}>
                     Record
                   </button>
@@ -154,7 +167,6 @@ export default function Ledger({ isAdmin, onBack }: Props) {
           )}
         </div>
 
-        {/* Confirm full settle modal */}
         {settleConfirm === selectedCustomer.id && (
           <div className="modal-overlay">
             <div className="modal-box" style={{ maxWidth: 360 }}>
@@ -165,13 +177,14 @@ export default function Ledger({ isAdmin, onBack }: Props) {
               <p style={{ color: 'hsl(0 0% 50%)', fontSize: '0.82rem', marginBottom: '1.25rem' }}>This cannot be undone.</p>
               <div style={{ display: 'flex', gap: '0.75rem' }}>
                 <button className="btn-ghost" onClick={() => setSettleConfirm(null)} style={{ flex: 1 }}>Cancel</button>
-                <button className="btn-gold" onClick={() => handleSettle(selectedCustomer.id)} style={{ flex: 1 }}>Confirm</button>
+                <button className="btn-gold" onClick={() => handleSettle(selectedCustomer.id)} disabled={busy} style={{ flex: 1 }}>
+                  {busy ? 'Settling...' : 'Confirm'}
+                </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* Confirm partial payment modal */}
         {paymentConfirm === selectedCustomer.id && (
           <div className="modal-overlay">
             <div className="modal-box" style={{ maxWidth: 360 }}>
@@ -187,7 +200,9 @@ export default function Ledger({ isAdmin, onBack }: Props) {
               </p>
               <div style={{ display: 'flex', gap: '0.75rem' }}>
                 <button className="btn-ghost" onClick={() => setPaymentConfirm(null)} style={{ flex: 1 }}>Cancel</button>
-                <button className="btn-gold" onClick={() => handlePartialPayment(selectedCustomer.id)} style={{ flex: 1 }}>Confirm</button>
+                <button className="btn-gold" onClick={() => handlePartialPayment(selectedCustomer.id)} disabled={busy} style={{ flex: 1 }}>
+                  {busy ? 'Recording...' : 'Confirm'}
+                </button>
               </div>
             </div>
           </div>
@@ -252,25 +267,6 @@ export default function Ledger({ isAdmin, onBack }: Props) {
           ))
         )}
       </div>
-
-      {settleConfirm && !selectedCustomer && (() => {
-        const c = customers.find(cu => cu.id === settleConfirm);
-        if (!c) return null;
-        return (
-          <div className="modal-overlay">
-            <div className="modal-box" style={{ maxWidth: 360 }}>
-              <h3 style={{ color: 'hsl(45 80% 52%)', fontWeight: 700, marginBottom: '0.75rem' }}>Settle Debt</h3>
-              <p style={{ color: 'hsl(0 0% 70%)', marginBottom: '0.5rem' }}>
-                Settle full debt of <strong style={{ color: 'hsl(0 70% 60%)' }}>{formatOMR(c.balance || 0)}</strong> for <strong style={{ color: '#fff' }}>{c.name}</strong>?
-              </p>
-              <div style={{ display: 'flex', gap: '0.75rem' }}>
-                <button className="btn-ghost" onClick={() => setSettleConfirm(null)} style={{ flex: 1 }}>Cancel</button>
-                <button className="btn-gold" onClick={() => handleSettle(settleConfirm)} style={{ flex: 1 }}>Confirm</button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
     </div>
   );
 }

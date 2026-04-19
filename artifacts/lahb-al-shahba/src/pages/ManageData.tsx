@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { storage, type Customer, type Product, formatOMR } from '../lib/storage';
 
 interface Props {
@@ -7,45 +7,57 @@ interface Props {
 
 export default function ManageData({ onBack }: Props) {
   const [tab, setTab] = useState<'customers' | 'products'>('customers');
-  const [customers, setCustomers] = useState<Customer[]>(storage.getCustomers());
-  const [products, setProducts] = useState<Product[]>(storage.getProducts());
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(true);
 
   const [newCustomer, setNewCustomer] = useState({ name: '', phone: '', openingBalance: '' });
   const [newProduct, setNewProduct] = useState({ name: '', defaultPrice: '', costPrice: '' });
   const [search, setSearch] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  function addCustomer() {
-    if (!newCustomer.name.trim()) return;
-    storage.addCustomer({
+  useEffect(() => {
+    Promise.all([storage.getCustomers(), storage.getProducts()]).then(([c, p]) => {
+      setCustomers(c);
+      setProducts(p);
+      setLoading(false);
+    });
+  }, []);
+
+  async function addCustomer() {
+    if (!newCustomer.name.trim() || saving) return;
+    setSaving(true);
+    const c = await storage.addCustomer({
       name: newCustomer.name.trim(),
       phone: newCustomer.phone.trim(),
       balance: parseFloat(newCustomer.openingBalance) || 0,
     });
-    setCustomers(storage.getCustomers());
+    setCustomers(prev => [...prev, c].sort((a, b) => a.name.localeCompare(b.name)));
     setNewCustomer({ name: '', phone: '', openingBalance: '' });
+    setSaving(false);
   }
 
-  function addProduct() {
-    if (!newProduct.name.trim()) return;
-    storage.addProduct({
+  async function addProduct() {
+    if (!newProduct.name.trim() || saving) return;
+    setSaving(true);
+    const p = await storage.addProduct({
       name: newProduct.name.trim(),
       defaultPrice: parseFloat(newProduct.defaultPrice) || 0,
       costPrice: parseFloat(newProduct.costPrice) || 0,
     });
-    setProducts(storage.getProducts());
+    setProducts(prev => [...prev, p].sort((a, b) => a.name.localeCompare(b.name)));
     setNewProduct({ name: '', defaultPrice: '', costPrice: '' });
+    setSaving(false);
   }
 
-  function deleteCustomer(id: string) {
-    const updated = storage.getCustomers().filter(c => c.id !== id);
-    storage.saveCustomers(updated);
-    setCustomers(updated);
+  async function deleteCustomer(id: string) {
+    await storage.deleteCustomer(id);
+    setCustomers(prev => prev.filter(c => c.id !== id));
   }
 
-  function deleteProduct(id: string) {
-    const updated = storage.getProducts().filter(p => p.id !== id);
-    storage.saveProducts(updated);
-    setProducts(updated);
+  async function deleteProduct(id: string) {
+    await storage.deleteProduct(id);
+    setProducts(prev => prev.filter(p => p.id !== id));
   }
 
   const filteredCustomers = search ? customers.filter(c => c.name.toLowerCase().includes(search.toLowerCase()) || c.phone.includes(search)) : customers;
@@ -61,6 +73,14 @@ export default function ManageData({ onBack }: Props) {
     width: '100%',
     boxSizing: 'border-box',
   };
+
+  if (loading) {
+    return (
+      <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ color: 'hsl(45 80% 52%)', fontSize: '0.9rem' }}>Loading...</div>
+      </div>
+    );
+  }
 
   return (
     <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem' }}>
@@ -105,7 +125,9 @@ export default function ManageData({ onBack }: Props) {
                   onChange={e => setNewCustomer(s => ({ ...s, openingBalance: e.target.value }))}
                   placeholder="0.000" style={inputStyle} />
               </div>
-              <button className="btn-gold" onClick={addCustomer} style={{ width: '100%', padding: '0.6rem' }}>Add Customer</button>
+              <button className="btn-gold" onClick={addCustomer} disabled={saving} style={{ width: '100%', padding: '0.6rem', opacity: saving ? 0.6 : 1 }}>
+                {saving ? 'Saving...' : 'Add Customer'}
+              </button>
             </div>
 
             {filteredCustomers.map(c => (
@@ -141,7 +163,9 @@ export default function ManageData({ onBack }: Props) {
                     placeholder="Cost Price (OMR)" style={inputStyle} />
                 </div>
               </div>
-              <button className="btn-gold" onClick={addProduct} style={{ width: '100%', padding: '0.6rem' }}>Add Product</button>
+              <button className="btn-gold" onClick={addProduct} disabled={saving} style={{ width: '100%', padding: '0.6rem', opacity: saving ? 0.6 : 1 }}>
+                {saving ? 'Saving...' : 'Add Product'}
+              </button>
             </div>
 
             {filteredProducts.map(p => (

@@ -1,18 +1,37 @@
-import { storage, formatOMR, formatDate } from '../lib/storage';
+import { useState, useEffect } from 'react';
+import { storage, formatOMR, formatDate, type Invoice, type Customer } from '../lib/storage';
 
 interface Props {
   onBack: () => void;
 }
 
 export default function ProfitReport({ onBack }: Props) {
-  const invoices = storage.getInvoices();
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    Promise.all([storage.getInvoices(), storage.getCustomers()]).then(([inv, cust]) => {
+      setInvoices(inv);
+      setCustomers(cust);
+      setLoading(false);
+    });
+  }, []);
+
+  if (loading) {
+    return (
+      <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ color: 'hsl(45 80% 52%)', fontSize: '0.9rem' }}>Loading report...</div>
+      </div>
+    );
+  }
 
   const totalRevenue = invoices.reduce((s, inv) => s + inv.totalAmount, 0);
   const totalCost = invoices.reduce((s, inv) => s + inv.items.reduce((si, item) => si + item.costPrice * item.quantity, 0), 0);
   const totalProfit = totalRevenue - totalCost;
   const cashRevenue = invoices.filter(i => i.paymentType === 'cash').reduce((s, i) => s + i.totalAmount, 0);
   const creditRevenue = invoices.filter(i => i.paymentType === 'credit').reduce((s, i) => s + i.totalAmount, 0);
-  const totalOutstanding = storage.getCustomers().reduce((s, c) => s + (c.balance || 0), 0);
+  const totalOutstanding = customers.reduce((s, c) => s + (c.balance || 0), 0);
 
   const sortedInvoices = [...invoices].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
