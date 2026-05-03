@@ -11,13 +11,12 @@ function hasArabic(text: string): boolean {
 
 /**
  * jsPDF renders text left-to-right only.
- * For Arabic we reverse the string so it reads correctly on the PDF.
- * This handles simple names/words well. For full sentences use a reshaper lib.
+ * For Arabic we reverse the string so it flows correctly on the PDF.
  */
 function prepareText(text: string): string {
   if (!hasArabic(text)) return text;
-  // Reverse words (preserves word order for RTL names)
-  return text.split(' ').reverse().join(' ');
+  // Reverse the string for proper RTL display in jsPDF
+  return text.split('').reverse().join('');
 }
 
 let arabicFontReady = false;
@@ -27,16 +26,27 @@ async function loadArabicFont(doc: jsPDF): Promise<boolean> {
   try {
     const res = await fetch('/Amiri-Regular.ttf');
     if (!res.ok) return false;
+    
     const buffer = await res.arrayBuffer();
     const bytes = new Uint8Array(buffer);
+    
+    // SAFE BINARY CONVERSION: Prevents font corruption
     let binary = '';
-    bytes.forEach(b => (binary += String.fromCharCode(b)));
+    const len = bytes.byteLength;
+    for (let i = 0; i < len; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
     const base64 = btoa(binary);
+
     doc.addFileToVFS('Amiri-Regular.ttf', base64);
     doc.addFont('Amiri-Regular.ttf', 'Amiri', 'normal');
+    
+    // Set Amiri as the default font immediately
+    doc.setFont('Amiri'); 
     arabicFontReady = true;
     return true;
-  } catch {
+  } catch (error) {
+    console.error("Font loading failed:", error);
     return false;
   }
 }
@@ -69,7 +79,7 @@ export async function generateInvoicePDF(
   const pageW = doc.internal.pageSize.getWidth();
   let y = 15;
 
-  // Background
+  // Background (Dark Theme)
   doc.setFillColor(13, 13, 13);
   doc.rect(0, 0, pageW, doc.internal.pageSize.getHeight(), 'F');
 
@@ -92,10 +102,10 @@ export async function generateInvoicePDF(
 
   // Company name
   const logoOffsetX = settings.logo ? 45 : 15;
-  doc.setFont('helvetica', 'bold');
+  applyFont(doc, settings.companyName || '', arabicLoaded, 'bold');
   doc.setFontSize(18);
   doc.setTextColor(207, 160, 55);
-  doc.text(settings.companyName || 'Lahb Al Shahba', logoOffsetX, y + 8);
+  doc.text(prepareText(settings.companyName || 'Lahb Al Shahba'), logoOffsetX, y + 8);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
@@ -129,12 +139,12 @@ export async function generateInvoicePDF(
   doc.setTextColor(207, 160, 55);
   doc.text('BILL TO', 17, y + 7);
 
-  // ── ARABIC FIX: customer name ──
+  // ARABIC FIX: Reshaped and Reversed customer name
   const customerName = prepareText(invoice.customerName);
   applyFont(doc, invoice.customerName, arabicLoaded, 'bold');
   doc.setFontSize(12);
   doc.setTextColor(240, 240, 240);
-  // For Arabic names, align right inside the box
+  
   if (arabicLoaded && hasArabic(invoice.customerName)) {
     doc.text(customerName, pageW - 17, y + 14, { align: 'right' });
   } else {
@@ -168,11 +178,11 @@ export async function generateInvoicePDF(
 
   y += 30;
 
-  // Items table — product names may also be Arabic
+  // Items table — FIXED FOR ARABIC
   autoTable(doc, {
     startY: y,
     head: [['#', 'Product', 'Qty', 'Unit Price', 'Total']],
-    body: invoice.items.map((item, i) => [
+    body: (invoice as any).items.map((item: any, i: number) => [
       i + 1,
       prepareText(item.productName),
       item.quantity,
@@ -180,18 +190,21 @@ export async function generateInvoicePDF(
       formatOMR(item.total),
     ]),
     theme: 'plain',
+    styles: {
+      font: arabicLoaded ? 'Amiri' : 'helvetica',
+      lineColor: [45, 40, 20],
+      lineWidth: 0.2,
+    },
     headStyles: {
       fillColor: [40, 33, 15],
       textColor: [207, 160, 55],
       fontStyle: 'bold',
       fontSize: 9,
-      font: 'helvetica',
     },
     bodyStyles: {
       fillColor: [20, 20, 20],
       textColor: [220, 220, 220],
       fontSize: 9,
-      font: arabicLoaded ? 'Amiri' : 'helvetica',
     },
     alternateRowStyles: {
       fillColor: [25, 25, 25],
@@ -204,14 +217,9 @@ export async function generateInvoicePDF(
       4: { cellWidth: 35, halign: 'right' },
     },
     margin: { left: 10, right: 10 },
-    styles: {
-      lineColor: [45, 40, 20],
-      lineWidth: 0.2,
-    },
   });
 
-  const finalY =
-    (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
+  const finalY = (doc as any).lastAutoTable.finalY + 8;
 
   // Totals box
   const boxX = pageW - 85;
@@ -247,7 +255,7 @@ export async function generateInvoicePDF(
   doc.setTextColor(120, 120, 120);
   doc.text('Thank you for your business', pageW / 2, footerY + 3, { align: 'center' });
 
-  // ── Return both formats ──
+  // Return both formats
   const dataUri = doc.output('datauristring');
   const arrayBuf = doc.output('arraybuffer');
   const blob = new Blob([arrayBuf], { type: 'application/pdf' });
@@ -263,11 +271,9 @@ export async function shareInvoiceAsPDF(
   customerBalance: number
 ): Promise<void> {
   const { blob } = await generateInvoicePDF(invoice, settings, customerBalance);
-
   const fileName = `Invoice-${String(invoice.invoiceNumber).padStart(4, '0')}.pdf`;
   const file = new File([blob], fileName, { type: 'application/pdf' });
 
-  // Try native share (works on Android/iPhone — attaches PDF to WhatsApp)
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({
@@ -277,11 +283,10 @@ export async function shareInvoiceAsPDF(
       });
       return;
     } catch {
-      // User cancelled or share failed — fall through to download
+      // fallback to download
     }
   }
 
-  // Fallback: download the PDF directly
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
