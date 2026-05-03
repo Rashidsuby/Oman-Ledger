@@ -10,39 +10,33 @@ function hasArabic(text: string): boolean {
 }
 
 /**
- * FIXED: Arabic reversal for LTR PDF engines.
+ * jsPDF renders text left-to-right only.
+ * For Arabic we reverse the string so it reads correctly on the PDF.
+ * This handles simple names/words well. For full sentences use a reshaper lib.
  */
 function prepareText(text: string): string {
   if (!hasArabic(text)) return text;
-  // This reverses the characters so they flow Right-to-Left correctly in jsPDF
-  return text.split('').reverse().join('');
+  // Reverse words (preserves word order for RTL names)
+  return text.split(' ').reverse().join(' ');
 }
 
 let arabicFontReady = false;
 
-/**
- * FIXED: Uses a reliable cloud binary to prevent the "Gibberish" corruption.
- */
 async function loadArabicFont(doc: jsPDF): Promise<boolean> {
   if (arabicFontReady) return true;
   try {
-    const fontUrl = "https://fonts.gstatic.com/s/amiri/v26/定.ttf"; 
-    const res = await fetch(fontUrl);
+    const res = await fetch('/Amiri-Regular.ttf');
     if (!res.ok) return false;
-
     const buffer = await res.arrayBuffer();
-    const base64 = btoa(
-      new Uint8Array(buffer).reduce((data, byte) => data + String.fromCharCode(byte), '')
-    );
-
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    bytes.forEach(b => (binary += String.fromCharCode(b)));
+    const base64 = btoa(binary);
     doc.addFileToVFS('Amiri-Regular.ttf', base64);
     doc.addFont('Amiri-Regular.ttf', 'Amiri', 'normal');
-    
-    doc.setFont('Amiri'); 
     arabicFontReady = true;
     return true;
-  } catch (error) {
-    console.error("Font Load Error:", error);
+  } catch {
     return false;
   }
 }
@@ -98,10 +92,10 @@ export async function generateInvoicePDF(
 
   // Company name
   const logoOffsetX = settings.logo ? 45 : 15;
-  applyFont(doc, settings.companyName || '', arabicLoaded, 'bold');
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.setTextColor(207, 160, 55);
-  doc.text(prepareText(settings.companyName || 'Lahb Al Shahba'), logoOffsetX, y + 8);
+  doc.text(settings.companyName || 'Lahb Al Shahba', logoOffsetX, y + 8);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
@@ -213,11 +207,11 @@ export async function generateInvoicePDF(
     styles: {
       lineColor: [45, 40, 20],
       lineWidth: 0.2,
-      font: arabicLoaded ? 'Amiri' : 'helvetica', // Force table font
     },
   });
 
-  const finalY = (doc as any).lastAutoTable.finalY + 8;
+  const finalY =
+    (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
 
   // Totals box
   const boxX = pageW - 85;
@@ -273,6 +267,7 @@ export async function shareInvoiceAsPDF(
   const fileName = `Invoice-${String(invoice.invoiceNumber).padStart(4, '0')}.pdf`;
   const file = new File([blob], fileName, { type: 'application/pdf' });
 
+  // Try native share (works on Android/iPhone — attaches PDF to WhatsApp)
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({
@@ -282,11 +277,11 @@ export async function shareInvoiceAsPDF(
       });
       return;
     } catch {
-      // User cancelled
+      // User cancelled or share failed — fall through to download
     }
   }
 
-  // Fallback: download
+  // Fallback: download the PDF directly
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
