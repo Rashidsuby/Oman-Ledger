@@ -10,10 +10,8 @@ function hasArabic(text: string): boolean {
 }
 
 function prepareText(text: string): string {
-  if (!hasArabic(text)) return text;
-  return text.split(' ').reverse().join(' ');
+  return text;
 }
-
 // KEY FIX: Cache the raw base64 font string globally.
 // Before, arabicFontReady=true skipped re-fetching BUT the font was only
 // added to the FIRST jsPDF instance. Every new doc() needs its own addFont() call.
