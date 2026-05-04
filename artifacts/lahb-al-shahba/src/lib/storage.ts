@@ -133,11 +133,41 @@ export const storage = {
     await supabase.from('customers').update({ balance: newBal }).eq('id', id);
   },
 
-  recordPayment: async (id: string, amount: number) => {
-    const { data: cur } = await supabase.from('customers').select('balance').eq('id', id).single();
-    const newBal = Math.max(0, Number(cur?.balance || 0) - amount);
-    await supabase.from('customers').update({ balance: newBal }).eq('id', id);
-    return newBal;
+  addPaymentRecord: async (record: {
+    customerId: string; customerName: string;
+    amount: number; type: 'partial' | 'settled'; recordedBy: string;
+  }) => {
+    await supabase.from('payment_records').insert({
+      customer_id: record.customerId,
+      customer_name: record.customerName,
+      amount: record.amount,
+      type: record.type,
+      recorded_by: record.recordedBy,
+      date: new Date().toISOString(),
+    });
+  },
+
+  getPaymentRecords: async (customerId: string) => {
+    const { data } = await supabase
+      .from('payment_records')
+      .select('*')
+      .eq('customer_id', customerId)
+      .order('date', { ascending: false });
+    return (data || []).map((r: {
+      id: string; customer_id: string; customer_name: string;
+      amount: number; type: string; recorded_by: string; date: string;
+    }) => ({
+      id: r.id, customerId: r.customer_id, customerName: r.customer_name,
+      amount: Number(r.amount), type: r.type as 'partial' | 'settled',
+      recordedBy: r.recorded_by, date: r.date,
+    }));
+  },
+
+  recordPayment: async (id: string, amount: number): Promise<number> => {
+    const { data } = await supabase.from('customers').select('balance').eq('id', id).single();
+    const newBalance = Math.max(0, Number(data?.balance || 0) - amount);
+    await supabase.from('customers').update({ balance: newBalance }).eq('id', id);
+    return newBalance;
   },
 
   settleDebt: async (id: string) => {
