@@ -9,32 +9,30 @@ function hasArabic(text: string): boolean {
   return /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text);
 }
 
-/**
- * jsPDF renders text left-to-right only.
- * For Arabic we reverse the string so it reads correctly on the PDF.
- * This handles simple names/words well. For full sentences use a reshaper lib.
- */
 function prepareText(text: string): string {
   if (!hasArabic(text)) return text;
-  // Reverse words (preserves word order for RTL names)
   return text.split(' ').reverse().join(' ');
 }
 
-let arabicFontReady = false;
+// KEY FIX: Cache the raw base64 font string globally.
+// Before, arabicFontReady=true skipped re-fetching BUT the font was only
+// added to the FIRST jsPDF instance. Every new doc() needs its own addFont() call.
+let cachedFontBase64: string | null = null;
 
 async function loadArabicFont(doc: jsPDF): Promise<boolean> {
-  if (arabicFontReady) return true;
   try {
-    const res = await fetch('/Amiri-Regular.ttf');
-    if (!res.ok) return false;
-    const buffer = await res.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    let binary = '';
-    bytes.forEach(b => (binary += String.fromCharCode(b)));
-    const base64 = btoa(binary);
-    doc.addFileToVFS('Amiri-Regular.ttf', base64);
+    if (!cachedFontBase64) {
+      const res = await fetch('/Amiri-Regular.ttf');
+      if (!res.ok) return false;
+      const buffer = await res.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      bytes.forEach(b => (binary += String.fromCharCode(b)));
+      cachedFontBase64 = btoa(binary);
+    }
+    // Always register font into the CURRENT doc instance
+    doc.addFileToVFS('Amiri-Regular.ttf', cachedFontBase64);
     doc.addFont('Amiri-Regular.ttf', 'Amiri', 'normal');
-    arabicFontReady = true;
     return true;
   } catch {
     return false;
@@ -63,7 +61,6 @@ export async function generateInvoicePDF(
 ): Promise<{ dataUri: string; blob: Blob }> {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
-  // Load Arabic font before drawing anything
   const arabicLoaded = await loadArabicFont(doc);
 
   const pageW = doc.internal.pageSize.getWidth();
@@ -129,12 +126,10 @@ export async function generateInvoicePDF(
   doc.setTextColor(207, 160, 55);
   doc.text('BILL TO', 17, y + 7);
 
-  // ── ARABIC FIX: customer name ──
   const customerName = prepareText(invoice.customerName);
   applyFont(doc, invoice.customerName, arabicLoaded, 'bold');
   doc.setFontSize(12);
   doc.setTextColor(240, 240, 240);
-  // For Arabic names, align right inside the box
   if (arabicLoaded && hasArabic(invoice.customerName)) {
     doc.text(customerName, pageW - 17, y + 14, { align: 'right' });
   } else {
@@ -148,7 +143,6 @@ export async function generateInvoicePDF(
     doc.text(invoice.customerPhone, 17, y + 20);
   }
 
-  // Payment badge + salesman
   const payBadgeX = pageW - 15;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
@@ -168,7 +162,6 @@ export async function generateInvoicePDF(
 
   y += 30;
 
-  // Items table — product names may also be Arabic
   autoTable(doc, {
     startY: y,
     head: [['#', 'Product', 'Qty', 'Unit Price', 'Total']],
@@ -193,9 +186,7 @@ export async function generateInvoicePDF(
       fontSize: 9,
       font: arabicLoaded ? 'Amiri' : 'helvetica',
     },
-    alternateRowStyles: {
-      fillColor: [25, 25, 25],
-    },
+    alternateRowStyles: { fillColor: [25, 25, 25] },
     columnStyles: {
       0: { cellWidth: 10, halign: 'center' },
       1: { cellWidth: 'auto' },
@@ -204,16 +195,12 @@ export async function generateInvoicePDF(
       4: { cellWidth: 35, halign: 'right' },
     },
     margin: { left: 10, right: 10 },
-    styles: {
-      lineColor: [45, 40, 20],
-      lineWidth: 0.2,
-    },
+    styles: { lineColor: [45, 40, 20], lineWidth: 0.2 },
   });
 
   const finalY =
     (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
 
-  // Totals box
   const boxX = pageW - 85;
   const boxW = 75;
 
@@ -237,17 +224,14 @@ export async function generateInvoicePDF(
   doc.setTextColor(customerBalance > 0 ? 255 : 80, customerBalance > 0 ? 100 : 200, 80);
   doc.text(formatOMR(customerBalance), boxX + boxW - 5, finalY + 22, { align: 'right' });
 
-  // Footer
   const footerY = doc.internal.pageSize.getHeight() - 12;
   doc.setFillColor(207, 160, 55);
   doc.rect(0, footerY - 3, pageW, 0.5, 'F');
-
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(120, 120, 120);
   doc.text('Thank you for your business', pageW / 2, footerY + 3, { align: 'center' });
 
-  // ── Return both formats ──
   const dataUri = doc.output('datauristring');
   const arrayBuf = doc.output('arraybuffer');
   const blob = new Blob([arrayBuf], { type: 'application/pdf' });
@@ -255,7 +239,7 @@ export async function generateInvoicePDF(
   return { dataUri, blob };
 }
 
-// ─── WhatsApp / Share as PDF ──────────────────────────────────────────────────
+// ─── WhatsApp share ───────────────────────────────────────────────────────────
 
 export async function shareInvoiceAsPDF(
   invoice: Invoice,
@@ -264,24 +248,32 @@ export async function shareInvoiceAsPDF(
 ): Promise<void> {
   const { blob } = await generateInvoicePDF(invoice, settings, customerBalance);
 
-  const fileName = `Invoice-${String(invoice.invoiceNumber).padStart(4, '0')}.pdf`;
+  const invoiceNum = String(invoice.invoiceNumber).padStart(4, '0');
+  const fileName = `Invoice-${invoiceNum}.pdf`;
   const file = new File([blob], fileName, { type: 'application/pdf' });
 
-  // Try native share (works on Android/iPhone — attaches PDF to WhatsApp)
+  // WhatsApp message with customer name, invoice number and total
+  const message =
+    `📄 Invoice #${invoiceNum}\n` +
+    `👤 Customer: ${invoice.customerName}\n` +
+    `🏢 From: ${settings.companyName || 'Lahb Al Shahba'}\n` +
+    `💰 Total: ${formatOMR(invoice.totalAmount)}\n` +
+    `📅 Date: ${formatDate(invoice.date)}`;
+
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({
         files: [file],
-        title: `Invoice #${invoice.invoiceNumber}`,
-        text: `Invoice from ${settings.companyName}`,
+        title: `Invoice #${invoiceNum} — ${invoice.customerName}`,
+        text: message,
       });
       return;
     } catch {
-      // User cancelled or share failed — fall through to download
+      // User cancelled — fall through to download
     }
   }
 
-  // Fallback: download the PDF directly
+  // Fallback for desktop: download the PDF
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
