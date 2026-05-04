@@ -451,10 +451,9 @@ export default function App() {
     );
   }
 
-  if (page === 'ledger') {
-    return <Ledger isAdmin={isAdmin} onBack={goHome} />;
-  }
-
+if (page === 'ledger') {
+    return <Ledger isAdmin={isAdmin} currentUser={currentUser?.name || 'Guest'} onBack={goHome} />;
+}
   if (page === 'profit-report') {
     return <ProfitReport onBack={goHome} />;
   }
