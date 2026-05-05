@@ -55,12 +55,14 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
   const [items, setItems] = useState<InvoiceItem[]>([]);
 
-  // Payment type — now 3 options: cash | credit | partial
+  // Payment type — 3 options
   const [paymentType, setPaymentType] = useState<'cash' | 'credit' | 'partial'>('cash');
   const [partialAmount, setPartialAmount] = useState('');
 
-  // Previous balance payment
+  // Previous balance payment — tracked separately
   const [prevPaymentAmount, setPrevPaymentAmount] = useState('');
+  const [prevPaymentRecorded, setPrevPaymentRecorded] = useState(false); // was it recorded?
+  const [actualPrevPaid, setActualPrevPaid] = useState(0); // exact amount recorded
   const [recordingPrevPayment, setRecordingPrevPayment] = useState(false);
   const [prevPaymentMsg, setPrevPaymentMsg] = useState('');
 
@@ -69,6 +71,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
   const [savedInvoice, setSavedInvoice] = useState<{
     customerName: string; phone: string; total: number;
     balance: number; number: number; amountPaid: number;
+    prevBalancePaid: number;
   } | null>(null);
   const [savedInvoiceObj, setSavedInvoiceObj] = useState<import('../lib/storage').Invoice | null>(null);
   const [saving, setSaving] = useState(false);
@@ -89,8 +92,6 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
     : allCustomers;
 
   const totalAmount = items.reduce((s, i) => s + i.total, 0);
-
-  // For partial payment: how much cash was paid and how much goes to credit
   const partialPaid = parseFloat(partialAmount) || 0;
   const partialCredit = Math.max(0, totalAmount - partialPaid);
 
@@ -139,7 +140,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
     setItems(prev => prev.filter((_, i) => i !== idx));
   }
 
-  // Record payment for previous balance without creating invoice
+  // Record previous balance payment — saves to DB immediately
   async function handlePrevPayment() {
     if (!selectedCustomer || recordingPrevPayment) return;
     const amount = parseFloat(prevPaymentAmount);
@@ -154,28 +155,29 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
       type: 'partial',
       recordedBy: currentUser,
     });
-    // Update local customer balance
+    // Update customer balance locally
     setSelectedCustomer(prev => prev ? { ...prev, balance: newBalance } : null);
     setAllCustomers(prev => prev.map(c =>
       c.id === selectedCustomer.id ? { ...c, balance: newBalance } : c
     ));
-    setPrevPaymentAmount('');
-    setPrevPaymentMsg(`✓ Payment of ${formatOMR(actual)} recorded by ${currentUser}`);
+    // Remember how much was paid for the PDF
+    setActualPrevPaid(actual);
+    setPrevPaymentRecorded(true);
+    setPrevPaymentMsg(`✓ ${formatOMR(actual)} recorded by ${currentUser}`);
     setRecordingPrevPayment(false);
-    setTimeout(() => setPrevPaymentMsg(''), 3000);
   }
 
   const handleSave = useCallback(async () => {
     if (!selectedCustomer || items.length === 0 || saving) return;
     if (paymentType === 'partial' && (partialPaid <= 0 || partialPaid >= totalAmount)) {
-      alert('Partial amount must be greater than 0 and less than total amount.');
+      alert('Partial amount must be greater than 0 and less than total.');
       return;
     }
     setSaving(true);
     try {
+      // Use the CURRENT balance of selected customer (already reduced if prev payment was made)
       const existingBalance = selectedCustomer.balance || 0;
 
-      // Calculate how much goes to credit based on payment type
       let amountPaid = 0;
       let newCreditFromInvoice = 0;
 
@@ -186,7 +188,6 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
         amountPaid = 0;
         newCreditFromInvoice = totalAmount;
       } else {
-        // partial
         amountPaid = partialPaid;
         newCreditFromInvoice = partialCredit;
       }
@@ -217,12 +218,14 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
         balance: newBalance,
         number: invoice.invoiceNumber,
         amountPaid,
+        prevBalancePaid: actualPrevPaid, // pass to PDF
       });
 
       setSavedInvoiceObj(invoice);
 
       const settings = await storage.getSettings();
-      const { dataUri } = await generateInvoicePDF(invoice, settings, newBalance);
+      // Pass prevBalancePaid so PDF shows the full breakdown
+      const { dataUri } = await generateInvoicePDF(invoice, settings, newBalance, actualPrevPaid);
       setPdfDataUri(dataUri);
 
     } catch (e) {
@@ -230,7 +233,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
     } finally {
       setSaving(false);
     }
-  }, [selectedCustomer, items, paymentType, totalAmount, partialPaid, partialCredit, currentUser]);
+  }, [selectedCustomer, items, paymentType, totalAmount, partialPaid, partialCredit, currentUser, actualPrevPaid]);
 
   if (loadingData) {
     return (
@@ -241,6 +244,8 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
   }
 
   if (pdfDataUri && savedInvoice) {
+    const totalCashReceived = savedInvoice.amountPaid + savedInvoice.prevBalancePaid;
+
     return (
       <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
         <div style={{ maxWidth: 600, width: '100%' }}>
@@ -256,17 +261,30 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
             </p>
           </div>
 
-          {/* Payment summary */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '1rem' }}>
-            <div style={{ background: 'hsl(120 50% 40% / 0.1)', border: '1px solid hsl(120 60% 55% / 0.3)', borderRadius: '0.5rem', padding: '0.75rem', textAlign: 'center' }}>
-              <div style={{ color: 'hsl(0 0% 55%)', fontSize: '0.7rem', marginBottom: '0.2rem' }}>PAID NOW</div>
-              <div style={{ color: 'hsl(120 60% 55%)', fontWeight: 800, fontSize: '1rem' }}>{formatOMR(savedInvoice.amountPaid)}</div>
+          {/* Payment summary cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: savedInvoice.prevBalancePaid > 0 ? '1fr 1fr 1fr' : '1fr 1fr', gap: '0.5rem', marginBottom: '1rem' }}>
+            <div style={{ background: 'hsl(45 80% 52% / 0.1)', border: '1px solid hsl(45 80% 52% / 0.3)', borderRadius: '0.5rem', padding: '0.65rem', textAlign: 'center' }}>
+              <div style={{ color: 'hsl(0 0% 55%)', fontSize: '0.65rem', marginBottom: '0.2rem' }}>NEW INVOICE</div>
+              <div style={{ color: 'hsl(45 80% 52%)', fontWeight: 800, fontSize: '0.9rem' }}>{formatOMR(savedInvoice.total)}</div>
             </div>
-            <div style={{ background: savedInvoice.balance > 0 ? 'hsl(0 70% 50% / 0.1)' : 'hsl(120 50% 40% / 0.1)', border: `1px solid ${savedInvoice.balance > 0 ? 'hsl(0 70% 60% / 0.3)' : 'hsl(120 60% 55% / 0.3)'}`, borderRadius: '0.5rem', padding: '0.75rem', textAlign: 'center' }}>
-              <div style={{ color: 'hsl(0 0% 55%)', fontSize: '0.7rem', marginBottom: '0.2rem' }}>TOTAL BALANCE</div>
-              <div style={{ color: savedInvoice.balance > 0 ? 'hsl(0 70% 60%)' : 'hsl(120 60% 55%)', fontWeight: 800, fontSize: '1rem' }}>{formatOMR(savedInvoice.balance)}</div>
+            {savedInvoice.prevBalancePaid > 0 && (
+              <div style={{ background: 'hsl(120 50% 40% / 0.1)', border: '1px solid hsl(120 60% 55% / 0.3)', borderRadius: '0.5rem', padding: '0.65rem', textAlign: 'center' }}>
+                <div style={{ color: 'hsl(0 0% 55%)', fontSize: '0.65rem', marginBottom: '0.2rem' }}>PREV PAID</div>
+                <div style={{ color: 'hsl(120 60% 55%)', fontWeight: 800, fontSize: '0.9rem' }}>{formatOMR(savedInvoice.prevBalancePaid)}</div>
+              </div>
+            )}
+            <div style={{ background: 'hsl(120 50% 40% / 0.1)', border: '1px solid hsl(120 60% 55% / 0.3)', borderRadius: '0.5rem', padding: '0.65rem', textAlign: 'center' }}>
+              <div style={{ color: 'hsl(0 0% 55%)', fontSize: '0.65rem', marginBottom: '0.2rem' }}>TOTAL CASH</div>
+              <div style={{ color: 'hsl(120 60% 55%)', fontWeight: 800, fontSize: '0.9rem' }}>{formatOMR(totalCashReceived)}</div>
             </div>
           </div>
+
+          {savedInvoice.balance > 0 && (
+            <div style={{ background: 'hsl(0 70% 50% / 0.1)', border: '1px solid hsl(0 70% 60% / 0.3)', borderRadius: '0.5rem', padding: '0.55rem 0.9rem', marginBottom: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ color: 'hsl(0 0% 55%)', fontSize: '0.8rem' }}>Remaining Balance</span>
+              <span style={{ color: 'hsl(0 70% 60%)', fontWeight: 800 }}>{formatOMR(savedInvoice.balance)}</span>
+            </div>
+          )}
 
           <iframe src={pdfDataUri} style={{ width: '100%', height: 380, borderRadius: '0.75rem', border: '1px solid hsl(45 15% 18%)', marginBottom: '1.25rem' }} />
 
@@ -279,7 +297,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
               onClick={async () => {
                 if (!savedInvoiceObj) return;
                 const settings = await storage.getSettings();
-                await shareInvoiceAsPDF(savedInvoiceObj, settings, savedInvoice.balance);
+                await shareInvoiceAsPDF(savedInvoiceObj, settings, savedInvoice.balance, savedInvoice.prevBalancePaid);
               }}
               style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', background: '#25D366', color: '#fff', fontWeight: 700, borderRadius: '0.5rem', padding: '0.85rem', fontSize: '0.95rem', border: 'none', cursor: 'pointer', width: '100%' }}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
@@ -294,7 +312,9 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
             <button className="btn-outline-gold" onClick={() => {
               setPdfDataUri(null); setSavedInvoice(null); setSavedInvoiceObj(null);
               setItems([]); setSelectedCustomer(null); setCustomerSearch('');
-              setPaymentType('cash'); setPartialAmount(''); setPrevPaymentAmount('');
+              setPaymentType('cash'); setPartialAmount('');
+              setPrevPaymentAmount(''); setPrevPaymentRecorded(false);
+              setActualPrevPaid(0); setPrevPaymentMsg('');
             }} style={{ flex: 1 }}>
               New Sale
             </button>
@@ -359,36 +379,47 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
                   {(selectedCustomer.balance || 0) > 0 && (
                     <div className="badge-red" style={{ fontSize: '0.72rem' }}>Owes: {formatOMR(selectedCustomer.balance)}</div>
                   )}
-                  <button onClick={() => { setSelectedCustomer(null); setCustomerSearch(''); setPrevPaymentAmount(''); setPrevPaymentMsg(''); }}
-                    style={{ background: 'none', border: 'none', color: 'hsl(0 0% 50%)', cursor: 'pointer', fontSize: '0.75rem', marginTop: '0.2rem' }}>Change</button>
+                  <button onClick={() => {
+                    setSelectedCustomer(null); setCustomerSearch('');
+                    setPrevPaymentAmount(''); setPrevPaymentMsg('');
+                    setPrevPaymentRecorded(false); setActualPrevPaid(0);
+                  }} style={{ background: 'none', border: 'none', color: 'hsl(0 0% 50%)', cursor: 'pointer', fontSize: '0.75rem', marginTop: '0.2rem' }}>Change</button>
                 </div>
               </div>
 
-              {/* ── PREVIOUS BALANCE PAYMENT SECTION ── */}
-              {(selectedCustomer.balance || 0) > 0 && (
+              {/* Previous balance payment section */}
+              {(selectedCustomer.balance || 0) > 0 && !prevPaymentRecorded && (
                 <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid hsl(45 80% 52% / 0.2)' }}>
-                  <div style={{ color: 'hsl(0 70% 60%)', fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.05em', marginBottom: '0.5rem' }}>
-                    PREVIOUS BALANCE: {formatOMR(selectedCustomer.balance)}
+                  <div style={{ color: 'hsl(0 70% 60%)', fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.05em', marginBottom: '0.45rem' }}>
+                    PREVIOUS BALANCE: {formatOMR(selectedCustomer.balance)} — collect now?
                   </div>
-                  {prevPaymentMsg ? (
-                    <div style={{ color: 'hsl(120 60% 55%)', fontSize: '0.82rem', padding: '0.4rem 0' }}>{prevPaymentMsg}</div>
-                  ) : (
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
-                      <input
-                        type="number" min="0.001" step="0.001"
-                        value={prevPaymentAmount}
-                        onChange={e => setPrevPaymentAmount(e.target.value)}
-                        placeholder="Record payment (OMR)"
-                        style={{ flex: 1, padding: '0.5rem', borderRadius: '0.4rem', border: '1px solid hsl(0 70% 50% / 0.4)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem', boxSizing: 'border-box' }}
-                      />
-                      <button
-                        onClick={handlePrevPayment}
-                        disabled={!prevPaymentAmount || parseFloat(prevPaymentAmount) <= 0 || recordingPrevPayment}
-                        style={{ padding: '0.5rem 0.9rem', background: 'hsl(120 50% 35%)', color: '#fff', border: 'none', borderRadius: '0.4rem', fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap', opacity: !prevPaymentAmount ? 0.5 : 1 }}>
-                        {recordingPrevPayment ? '...' : 'Record'}
-                      </button>
-                    </div>
-                  )}
+                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <input
+                      type="number" min="0.001" step="0.001"
+                      value={prevPaymentAmount}
+                      onChange={e => setPrevPaymentAmount(e.target.value)}
+                      placeholder={`Max ${formatOMR(selectedCustomer.balance)}`}
+                      style={{ flex: 1, padding: '0.5rem', borderRadius: '0.4rem', border: '1px solid hsl(0 70% 50% / 0.4)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem', boxSizing: 'border-box' }}
+                    />
+                    <button
+                      onClick={handlePrevPayment}
+                      disabled={!prevPaymentAmount || parseFloat(prevPaymentAmount) <= 0 || recordingPrevPayment}
+                      style={{ padding: '0.5rem 0.9rem', background: 'hsl(120 50% 35%)', color: '#fff', border: 'none', borderRadius: '0.4rem', fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap', opacity: !prevPaymentAmount ? 0.5 : 1 }}>
+                      {recordingPrevPayment ? '...' : 'Record'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Show confirmed previous payment */}
+              {prevPaymentRecorded && actualPrevPaid > 0 && (
+                <div style={{ marginTop: '0.75rem', paddingTop: '0.65rem', borderTop: '1px solid hsl(45 80% 52% / 0.2)' }}>
+                  <div style={{ color: 'hsl(120 60% 55%)', fontSize: '0.82rem', fontWeight: 600 }}>
+                    {prevPaymentMsg}
+                  </div>
+                  <div style={{ color: 'hsl(0 0% 45%)', fontSize: '0.72rem', marginTop: '0.2rem' }}>
+                    This will appear in the PDF as "Previous Balance Paid"
+                  </div>
                 </div>
               )}
             </div>
@@ -414,12 +445,10 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
                 <span style={{ color: 'hsl(0 0% 55%)', fontSize: '0.72rem', fontWeight: 700 }}>ITEM {idx + 1}</span>
                 <button onClick={() => removeItem(idx)} style={{ background: 'none', border: 'none', color: 'hsl(0 70% 60%)', cursor: 'pointer', fontSize: '1.1rem', lineHeight: 1 }}>×</button>
               </div>
-
               <select value={item.productId} onChange={e => updateItem(idx, 'productId', e.target.value)}
                 style={{ width: '100%', padding: '0.55rem', borderRadius: '0.4rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
                 {products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
                 <div>
                   <label style={{ display: 'block', color: 'hsl(0 0% 50%)', fontSize: '0.7rem', marginBottom: '0.2rem' }}>QTY</label>
@@ -467,7 +496,6 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
             ))}
           </div>
 
-          {/* Partial amount input */}
           {paymentType === 'partial' && totalAmount > 0 && (
             <div style={{ marginTop: '0.85rem', padding: '0.85rem', background: 'hsl(200 80% 60% / 0.07)', borderRadius: '0.5rem', border: '1px solid hsl(200 80% 60% / 0.2)' }}>
               <label style={{ display: 'block', color: 'hsl(200 80% 60%)', fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.4rem' }}>
