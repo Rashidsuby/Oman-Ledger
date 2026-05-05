@@ -12,9 +12,7 @@ function hasArabic(text: string): boolean {
 function prepareText(text: string): string {
   return text;
 }
-// KEY FIX: Cache the raw base64 font string globally.
-// Before, arabicFontReady=true skipped re-fetching BUT the font was only
-// added to the FIRST jsPDF instance. Every new doc() needs its own addFont() call.
+
 let cachedFontBase64: string | null = null;
 
 async function loadArabicFont(doc: jsPDF): Promise<boolean> {
@@ -28,7 +26,6 @@ async function loadArabicFont(doc: jsPDF): Promise<boolean> {
       bytes.forEach(b => (binary += String.fromCharCode(b)));
       cachedFontBase64 = btoa(binary);
     }
-    // Always register font into the CURRENT doc instance
     doc.addFileToVFS('Amiri-Regular.ttf', cachedFontBase64);
     doc.addFont('Amiri-Regular.ttf', 'Amiri', 'normal');
     return true;
@@ -51,11 +48,14 @@ function applyFont(
 }
 
 // ─── PDF generator ────────────────────────────────────────────────────────────
+// prevBalancePaid = how much customer paid toward their OLD balance at same time
+// If 0 or undefined, the old breakdown section is hidden
 
 export async function generateInvoicePDF(
   invoice: Invoice,
   settings: BusinessSettings,
-  customerBalance: number
+  customerBalance: number,
+  prevBalancePaid: number = 0
 ): Promise<{ dataUri: string; blob: Blob }> {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
@@ -80,12 +80,9 @@ export async function generateInvoicePDF(
   if (settings.logo) {
     try {
       doc.addImage(settings.logo, 'PNG', 10, y, 30, 30);
-    } catch {
-      // skip if logo fails
-    }
+    } catch { /* skip */ }
   }
 
-  // Company name
   const logoOffsetX = settings.logo ? 45 : 15;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
@@ -99,7 +96,6 @@ export async function generateInvoicePDF(
   if (settings.address) doc.text(settings.address, logoOffsetX, y + 21);
   if (settings.taxCR) doc.text(`CR/Tax: ${settings.taxCR}`, logoOffsetX, y + 27);
 
-  // Invoice title on right
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(22);
   doc.setTextColor(207, 160, 55);
@@ -160,6 +156,7 @@ export async function generateInvoicePDF(
 
   y += 30;
 
+  // Items table
   autoTable(doc, {
     startY: y,
     head: [['#', 'Product', 'Qty', 'Unit Price', 'Total']],
@@ -199,29 +196,110 @@ export async function generateInvoicePDF(
   const finalY =
     (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
 
-  const boxX = pageW - 85;
-  const boxW = 75;
+  // ─── TOTALS BOX ───────────────────────────────────────────────────────────
+  const boxX = pageW - 95;
+  const boxW = 85;
+
+  // Decide height based on whether prev balance was paid
+  const hasPrevPayment = prevBalancePaid > 0;
+  const totalCashReceived = invoice.amountPaid + prevBalancePaid;
+
+  // Box height: base 28, add 22 per extra row if prev payment exists
+  const boxH = hasPrevPayment ? 62 : 28;
 
   doc.setFillColor(25, 25, 25);
-  doc.roundedRect(boxX, finalY, boxW, 28, 3, 3, 'F');
+  doc.roundedRect(boxX, finalY, boxW, boxH, 3, 3, 'F');
   doc.setFillColor(207, 160, 55);
   doc.roundedRect(boxX, finalY, boxW, 0.5, 0, 0, 'F');
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(207, 160, 55);
-  doc.text('TOTAL:', boxX + 5, finalY + 10);
-  doc.setFontSize(13);
-  doc.text(formatOMR(invoice.totalAmount), boxX + boxW - 5, finalY + 10, { align: 'right' });
+  let rowY = finalY + 10;
+  const labelX = boxX + 5;
+  const valueX = boxX + boxW - 5;
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(160, 160, 160);
-  doc.text('Remaining Balance:', boxX + 5, finalY + 22);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(customerBalance > 0 ? 255 : 80, customerBalance > 0 ? 100 : 200, 80);
-  doc.text(formatOMR(customerBalance), boxX + boxW - 5, finalY + 22, { align: 'right' });
+  if (hasPrevPayment) {
+    // ── Row 1: New Invoice ──
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(160, 160, 160);
+    doc.text('New Invoice:', labelX, rowY);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(207, 160, 55);
+    doc.text(formatOMR(invoice.totalAmount), valueX, rowY, { align: 'right' });
 
+    rowY += 9;
+
+    // ── Row 2: Previous Balance Paid ──
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(160, 160, 160);
+    doc.text('Prev. Balance Paid:', labelX, rowY);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(80, 200, 120);
+    doc.text(formatOMR(prevBalancePaid), valueX, rowY, { align: 'right' });
+
+    rowY += 2;
+
+    // ── Divider line ──
+    doc.setDrawColor(60, 50, 20);
+    doc.setLineWidth(0.3);
+    doc.line(labelX, rowY + 2, valueX, rowY + 2);
+
+    rowY += 8;
+
+    // ── Row 3: Total Cash Received ──
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(80, 200, 120);
+    doc.text('Total Cash Received:', labelX, rowY);
+    doc.setFontSize(12);
+    doc.text(formatOMR(totalCashReceived), valueX, rowY, { align: 'right' });
+
+    rowY += 10;
+
+    // ── Row 4: Divider ──
+    doc.setFillColor(207, 160, 55);
+    doc.rect(labelX, rowY - 2, boxW - 10, 0.3, 'F');
+
+    rowY += 6;
+
+    // ── Row 5: Remaining Balance ──
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(160, 160, 160);
+    doc.text('Remaining Balance:', labelX, rowY);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(
+      customerBalance > 0 ? 255 : 80,
+      customerBalance > 0 ? 100 : 200,
+      80
+    );
+    doc.text(formatOMR(customerBalance), valueX, rowY, { align: 'right' });
+
+  } else {
+    // ── Simple view (no prev payment) ──
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(207, 160, 55);
+    doc.text('TOTAL:', labelX, rowY);
+    doc.setFontSize(13);
+    doc.text(formatOMR(invoice.totalAmount), valueX, rowY, { align: 'right' });
+
+    rowY += 12;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(160, 160, 160);
+    doc.text('Remaining Balance:', labelX, rowY);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(
+      customerBalance > 0 ? 255 : 80,
+      customerBalance > 0 ? 100 : 200,
+      80
+    );
+    doc.text(formatOMR(customerBalance), valueX, rowY, { align: 'right' });
+  }
+
+  // Footer
   const footerY = doc.internal.pageSize.getHeight() - 12;
   doc.setFillColor(207, 160, 55);
   doc.rect(0, footerY - 3, pageW, 0.5, 'F');
@@ -242,20 +320,24 @@ export async function generateInvoicePDF(
 export async function shareInvoiceAsPDF(
   invoice: Invoice,
   settings: BusinessSettings,
-  customerBalance: number
+  customerBalance: number,
+  prevBalancePaid: number = 0
 ): Promise<void> {
-  const { blob } = await generateInvoicePDF(invoice, settings, customerBalance);
+  const { blob } = await generateInvoicePDF(invoice, settings, customerBalance, prevBalancePaid);
 
   const invoiceNum = String(invoice.invoiceNumber).padStart(4, '0');
   const fileName = `Invoice-${invoiceNum}.pdf`;
   const file = new File([blob], fileName, { type: 'application/pdf' });
 
-  // WhatsApp message with customer name, invoice number and total
+  const totalCash = invoice.amountPaid + prevBalancePaid;
+
   const message =
     `📄 Invoice #${invoiceNum}\n` +
     `👤 Customer: ${invoice.customerName}\n` +
     `🏢 From: ${settings.companyName || 'Lahb Al Shahba'}\n` +
-    `💰 Total: ${formatOMR(invoice.totalAmount)}\n` +
+    `🧾 New Invoice: ${formatOMR(invoice.totalAmount)}\n` +
+    (prevBalancePaid > 0 ? `✅ Prev. Balance Paid: ${formatOMR(prevBalancePaid)}\n` : '') +
+    `💰 Total Cash Received: ${formatOMR(totalCash)}\n` +
     `📅 Date: ${formatDate(invoice.date)}`;
 
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -266,12 +348,10 @@ export async function shareInvoiceAsPDF(
         text: message,
       });
       return;
-    } catch {
-      // User cancelled — fall through to download
-    }
+    } catch { /* user cancelled */ }
   }
 
-  // Fallback for desktop: download the PDF
+  // Fallback: download
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
