@@ -84,13 +84,12 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
     });
   }, []);
 
-  const filteredCustomers = customerSearch.length > 0
-    ? allCustomers.filter(c =>
-        c.name.toLowerCase().includes(customerSearch.toLowerCase()) ||
-        c.phone.includes(customerSearch)
-      )
-    : allCustomers;
-
+ const filteredCustomers = customerSearch.length > 0
+  ? allCustomers.filter(c =>
+      c.name.toLowerCase().includes(customerSearch.toLowerCase()) ||
+      (c.phone || '').includes(customerSearch)
+    )
+  : allCustomers;
   const totalAmount = items.reduce((s, i) => s + i.total, 0);
   const partialPaid = parseFloat(partialAmount) || 0;
   const partialCredit = Math.max(0, totalAmount - partialPaid);
