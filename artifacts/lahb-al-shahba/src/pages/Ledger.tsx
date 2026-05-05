@@ -53,7 +53,7 @@ export default function Ledger({ isAdmin, currentUser, onBack }: Props) {
   const filtered = search
     ? debtors.filter(c =>
         c.name.toLowerCase().includes(search.toLowerCase()) ||
-        c.phone.includes(search)
+        (c.phone || '').includes(search)
       )
     : debtors;
 
