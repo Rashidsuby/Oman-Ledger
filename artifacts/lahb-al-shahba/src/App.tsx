@@ -6,9 +6,10 @@ import NewSale from './pages/NewSale';
 import Ledger from './pages/Ledger';
 import ProfitReport from './pages/ProfitReport';
 import ManageData from './pages/ManageData';
+import InvoiceHistory from './pages/InvoiceHistory';
 import './index.css';
 
-type Page = 'home' | 'admin-login' | 'admin-settings' | 'new-sale' | 'ledger' | 'profit-report' | 'manage-data';
+type Page = 'home' | 'admin-login' | 'admin-settings' | 'new-sale' | 'ledger' | 'profit-report' | 'manage-data' | 'invoice-history';
 
 function SelectUserModal({ onSelect, onClose }: { onSelect: (user: SalesUser) => void; onClose: () => void }) {
   const [users, setUsers] = useState<SalesUser[]>([]);
@@ -124,7 +125,6 @@ function AddExpenseModal({ currentUser, onClose, onSaved }: { currentUser: strin
           <h3 style={{ color: '#fff', fontWeight: 700, fontSize: '1.05rem' }}>Add Expense</h3>
           <p style={{ color: 'hsl(0 0% 50%)', fontSize: '0.78rem', marginTop: '0.2rem' }}>By: {currentUser}</p>
         </div>
-
         <div style={{ marginBottom: '0.75rem' }}>
           <label style={{ display: 'block', color: 'hsl(0 0% 65%)', fontSize: '0.75rem', fontWeight: 600, marginBottom: '0.35rem', letterSpacing: '0.05em' }}>EXPENSE NAME *</label>
           <input type="text" value={name} onChange={e => setName(e.target.value)}
@@ -138,7 +138,6 @@ function AddExpenseModal({ currentUser, onClose, onSaved }: { currentUser: strin
             placeholder="0.000"
             style={{ width: '100%', padding: '0.7rem', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.9rem', boxSizing: 'border-box' }} />
         </div>
-
         <div style={{ display: 'flex', gap: '0.65rem' }}>
           <button className="btn-ghost" onClick={onClose} style={{ flex: 1 }}>Cancel</button>
           <button className="btn-gold" onClick={handleSave}
@@ -218,6 +217,7 @@ function HomePage({
   return (
     <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem' }}>
       <div style={{ maxWidth: 480, margin: '0 auto' }}>
+        {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', paddingBottom: '0.75rem', borderBottom: '1px solid hsl(45 15% 18%)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
             {settings.logo && (
@@ -266,6 +266,7 @@ function HomePage({
           </div>
         )}
 
+        {/* Date picker */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem', padding: '0.55rem 0.8rem', background: 'hsl(0 0% 8%)', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 18%)' }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="hsl(45 80% 52%)" strokeWidth="2">
             <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
@@ -277,12 +278,11 @@ function HomePage({
           <input type="date" value={selectedDate} onChange={e => setSelectedDate(e.target.value)}
             style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: '0.85rem', fontWeight: 600, outline: 'none', cursor: 'pointer' }} />
           {!isToday && (
-            <button onClick={() => setSelectedDate(today)} style={{ background: 'none', border: 'none', color: 'hsl(45 80% 52%)', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>
-              Today
-            </button>
+            <button onClick={() => setSelectedDate(today)} style={{ background: 'none', border: 'none', color: 'hsl(45 80% 52%)', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>Today</button>
           )}
         </div>
 
+        {/* Stats */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.55rem', marginBottom: '0.55rem' }}>
           <div className="luxury-card" style={{ padding: '0.8rem' }}>
             <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.65rem', marginBottom: '0.2rem', letterSpacing: '0.06em' }}>{isToday ? "TODAY'S" : selectedDate.slice(5)} SALES</div>
@@ -308,6 +308,7 @@ function HomePage({
           </div>
         </div>
 
+        {/* Salesman portal */}
         <div style={{ marginBottom: '1.1rem' }}>
           <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.1em', marginBottom: '0.6rem' }}>SALESMAN PORTAL</div>
 
@@ -322,7 +323,8 @@ function HomePage({
             New Invoice
           </button>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.6rem' }}>
+          {/* 4 buttons now — added Invoice History */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem', marginBottom: '0.6rem' }}>
             <button className="btn-ghost" onClick={() => onNavigate('ledger')}
               style={{ padding: '0.75rem 0.4rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem', height: 'auto' }}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="hsl(45 80% 52%)" strokeWidth="2">
@@ -330,6 +332,20 @@ function HomePage({
               </svg>
               <span style={{ fontSize: '0.72rem' }}>Debt Ledger</span>
             </button>
+            <button className="btn-ghost" onClick={() => onNavigate('invoice-history')}
+              style={{ padding: '0.75rem 0.4rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem', height: 'auto' }}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="hsl(45 80% 52%)" strokeWidth="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+                <line x1="16" y1="13" x2="8" y2="13"/>
+                <line x1="16" y1="17" x2="8" y2="17"/>
+                <polyline points="10 9 9 9 8 9"/>
+              </svg>
+              <span style={{ fontSize: '0.72rem' }}>Invoices</span>
+            </button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
             <button className="btn-ghost" onClick={() => onNavigate('manage-data')}
               style={{ padding: '0.75rem 0.4rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem', height: 'auto' }}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="hsl(45 80% 52%)" strokeWidth="2">
@@ -351,6 +367,7 @@ function HomePage({
           </div>
         </div>
 
+        {/* Expenses list */}
         {dayExpenses.length > 0 && (
           <div style={{ marginBottom: '1rem' }}>
             <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.1em', marginBottom: '0.5rem' }}>
@@ -368,6 +385,7 @@ function HomePage({
           </div>
         )}
 
+        {/* Admin only */}
         {isAdmin && (
           <div>
             <div style={{ color: 'hsl(45 80% 52%)', fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.1em', marginBottom: '0.6rem' }}>ADMIN ONLY</div>
@@ -429,37 +447,25 @@ export default function App() {
   }
 
   if (page === 'admin-login') {
-    return (
-      <AdminLogin
-        onSuccess={() => { setIsAdmin(true); setPage('home'); }}
-        onBack={goHome}
-      />
-    );
+    return <AdminLogin onSuccess={() => { setIsAdmin(true); setPage('home'); }} onBack={goHome} />;
   }
-
   if (page === 'admin-settings') {
     return <AdminSettings onBack={goHome} />;
   }
-
   if (page === 'new-sale') {
-    return (
-      <NewSale
-        onBack={goHome}
-        onSaleComplete={goHome}
-        currentUser={currentUser?.name || 'Guest'}
-      />
-    );
+    return <NewSale onBack={goHome} onSaleComplete={goHome} currentUser={currentUser?.name || 'Guest'} />;
   }
-
-if (page === 'ledger') {
+  if (page === 'ledger') {
     return <Ledger isAdmin={isAdmin} currentUser={currentUser?.name || 'Guest'} onBack={goHome} />;
-}
+  }
   if (page === 'profit-report') {
     return <ProfitReport onBack={goHome} />;
   }
-
   if (page === 'manage-data') {
     return <ManageData onBack={goHome} />;
+  }
+  if (page === 'invoice-history') {
+    return <InvoiceHistory isAdmin={isAdmin} currentUser={currentUser?.name || 'Guest'} onBack={goHome} />;
   }
 
   return (
