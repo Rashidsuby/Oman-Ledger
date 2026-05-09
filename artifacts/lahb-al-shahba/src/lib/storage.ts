@@ -162,6 +162,21 @@ export const storage = {
       recordedBy: r.recorded_by, date: r.date,
     }));
   },
+  
+  getAllPaymentRecords: async () => {
+  const { data } = await supabase
+    .from('payment_records')
+    .select('*')
+    .order('date', { ascending: false });
+  return (data || []).map((r: {
+    id: string; customer_id: string; customer_name: string;
+    amount: number; type: string; recorded_by: string; date: string;
+  }) => ({
+    id: r.id, customerId: r.customer_id, customerName: r.customer_name,
+    amount: Number(r.amount), type: r.type as 'partial' | 'settled',
+    recordedBy: r.recorded_by, date: r.date,
+  }));
+},
 
   recordPayment: async (id: string, amount: number): Promise<number> => {
     const { data } = await supabase.from('customers').select('balance').eq('id', id).single();
