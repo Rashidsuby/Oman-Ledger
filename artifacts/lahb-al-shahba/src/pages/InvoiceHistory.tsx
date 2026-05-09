@@ -30,22 +30,15 @@ export default function InvoiceHistory({ isAdmin, currentUser, onBack }: Props) 
 
   useEffect(() => {
     Promise.all([
-      storage.getInvoices(),
-      storage.getCustomers(),
-    ]).then(async ([inv, cust]) => {
-      setInvoices(inv);
-      setCustomers(cust);
-      // Load all payment records for all customers
-      const allRecs: PaymentRecord[] = [];
-      for (const c of cust) {
-        const recs = await storage.getPaymentRecords(c.id);
-        allRecs.push(...recs);
-      }
-      // Sort by date newest first
-      allRecs.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-      setAllPayments(allRecs);
-      setLoading(false);
-    });
+  storage.getInvoices(),
+  storage.getCustomers(),
+  storage.getAllPaymentRecords(),
+]).then(([inv, cust, payments]) => {
+  setInvoices(inv);
+  setCustomers(cust);
+  setAllPayments(payments);
+  setLoading(false);
+});
   }, []);
 
   const filteredInvoices = invoices.filter(inv => {
