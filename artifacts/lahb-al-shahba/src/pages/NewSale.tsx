@@ -95,7 +95,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser, voiceDraf
     if (!voiceDraft) return;
     setSelectedCustomer(voiceDraft.customer);
     setCustomerSearch('');
-    setItems([voiceDraft.item]);
+    setItems(voiceDraft.items);
     setPaymentType(voiceDraft.paymentType);
     onVoiceDraftUsed?.();
   }, [voiceDraft, onVoiceDraftUsed]);
