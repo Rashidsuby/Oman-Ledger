@@ -86,6 +86,7 @@ Deno.serve(async (request) => {
     await client.from('voice_command_log').insert({ actor_id: userData.user.id, transcript: finalTranscript, intent: result.intent, confidence: result.confidence, result });
     return reply({ transcript: finalTranscript, command: result });
   } catch (error) {
-    console.error(error); return reply({ error: 'Could not understand this command. Please try again.' }, 500);
+    const message = error instanceof Error ? error.message : 'Unknown server error';
+    console.error(error); return reply({ error: `Voice service setup error: ${message.slice(0, 360)}` });
   }
 });
