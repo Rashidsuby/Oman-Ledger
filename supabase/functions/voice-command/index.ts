@@ -68,8 +68,9 @@ Deno.serve(async (request) => {
       body: JSON.stringify({ model: 'gemini-3.6-flash', input: transcript ? `${instructions}\nUSER COMMAND=${transcript}` : [{ type: 'text', text: instructions }, { type: 'audio', data: audioBase64, mime_type: body.mimeType || 'audio/webm' }], response_format: { type: 'text', mime_type: 'application/json', schema } })
     });
     if (!ai.ok) {
-      console.error('Gemini command error', ai.status, await ai.text());
-      return reply({ error: `Gemini could not understand the command (${ai.status}). Check the free-tier API key and try again.` });
+      const providerError = await ai.text();
+      console.error('Gemini command error', ai.status, providerError);
+      return reply({ error: `Gemini configuration error (${ai.status}): ${providerError.slice(0, 420)}` });
     }
     const aiData = await ai.json();
     const raw = aiData.output_text;
