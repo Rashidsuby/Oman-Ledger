@@ -4,8 +4,8 @@ This release adds a secure Gemini voice assistant. The web app never receives th
 
 ## What it does
 
-- Uses Chrome's built-in speech recognition for a short Arabic, English, or mixed-language command.
-- Uses Gemini to turn the text into safe invoice/payment/expense/balance draft data.
+- Records a short Arabic, English, or mixed-language command and sends it securely to Gemini.
+- Gemini transcribes and turns the recording into safe invoice/payment/expense/balance draft data.
 - Matches only customers and products already in Oman Ledger.
 - Opens the existing invoice/PDF review before any invoice is saved.
 - Requires confirmation before payments and expenses are saved.

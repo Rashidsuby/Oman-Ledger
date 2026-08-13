@@ -5,17 +5,18 @@ import { examples, type VoiceCommand, type VoiceInvoiceDraft } from '../lib/voic
 import { useLanguage } from '../lib/language';
 
 type AiResponse = { transcript?: string; error?: string; command?: { intent: string; customer_id: string | null; items: { product_id: string | null; quantity: number | null; unit_price: number | null }[]; payment_type: 'cash' | 'credit' | null; amount: number | null; expense_name: string | null; confidence: number; clarification: string | null } };
-type SpeechRecognitionResultEventLike = Event & { results: { [index: number]: { [index: number]: { transcript: string } } } };
-type SpeechRecognitionLike = { lang: string; interimResults: boolean; continuous: boolean; start: () => void; stop: () => void; onresult: ((event: SpeechRecognitionResultEventLike) => void) | null; onerror: (() => void) | null; onend: (() => void) | null; };
-type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+
+function fileToBase64(file: Blob) {
+  return new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] || ''); reader.onerror = reject; reader.readAsDataURL(file); });
+}
 
 export default function VoiceAssistant({ onInvoiceDraft }: { onInvoiceDraft: (draft: VoiceInvoiceDraft) => void }) {
   const { language } = useLanguage();
   const [open, setOpen] = useState(false); const [recording, setRecording] = useState(false); const [loading, setLoading] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]); const [products, setProducts] = useState<Product[]>([]);
   const [transcript, setTranscript] = useState(''); const [command, setCommand] = useState<VoiceCommand | null>(null); const [message, setMessage] = useState('');
-  const [recognition, setRecognition] = useState<SpeechRecognitionLike | null>(null);
-  useEffect(() => () => recognition?.stop(), [recognition]);
+  const [recorder, setRecorder] = useState<MediaRecorder | null>(null);
+  useEffect(() => () => recorder?.stream.getTracks().forEach(track => track.stop()), [recorder]);
   async function openAssistant() {
     setOpen(true); setCommand(null); setMessage(''); setTranscript(''); setLoading(true);
     try { const [c, p] = await Promise.all([storage.getCustomers(), storage.getProducts()]); setCustomers(c); setProducts(p); }
@@ -35,27 +36,24 @@ export default function VoiceAssistant({ onInvoiceDraft }: { onInvoiceDraft: (dr
     else if (result.intent === 'balance' && customer) setCommand({ kind: 'balance', customer, transcript: spoken, confidence: result.confidence });
     else setCommand({ kind: 'needs_clarification', intent: result.intent, message: 'Please choose the missing customer, product, quantity, or payment type and try again.', transcript: spoken });
   }
-  async function understand(input: { transcript: string }) {
+  async function understand(input: { transcript?: string; audio?: Blob }) {
     setLoading(true); setMessage(''); setCommand(null);
     try {
-      const payload: Record<string, string> = { transcript: input.transcript };
+      const payload: Record<string, string> = input.transcript ? { transcript: input.transcript } : { audioBase64: await fileToBase64(input.audio!), mimeType: input.audio!.type || 'audio/webm' };
       const { data, error } = await supabase.functions.invoke<AiResponse>('voice-command', { body: payload });
       if (error) throw new Error(error.message);
       mapResponse(data || { error: 'No response from voice service.' });
     } catch (error) { setCommand({ kind: 'error', message: error instanceof Error ? error.message : 'Voice service is unavailable.', transcript }); }
     finally { setLoading(false); }
   }
-  function toggleRecording() {
-    if (recording && recognition) { recognition.stop(); setRecording(false); return; }
-    const browserWindow = window as typeof window & { SpeechRecognition?: SpeechRecognitionConstructor; webkitSpeechRecognition?: SpeechRecognitionConstructor };
-    const SpeechRecognition = browserWindow.SpeechRecognition || browserWindow.webkitSpeechRecognition;
-    if (!SpeechRecognition) { setMessage('Voice recognition is not supported in this browser. Please use Chrome or type the command below.'); return; }
+  async function toggleRecording() {
+    if (recording && recorder) { recorder.stop(); setRecording(false); return; }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { setMessage('Voice recording is not supported in this browser. You can type the command below.'); return; }
     try {
-      const next = new SpeechRecognition(); next.lang = language === 'ar' ? 'ar-OM' : 'en-US'; next.interimResults = false; next.continuous = false;
-      next.onresult = event => { const spoken = event.results[0][0].transcript.trim(); setTranscript(spoken); void understand({ transcript: spoken }); };
-      next.onerror = () => { setRecording(false); setMessage('Voice recognition did not hear the command. Please allow the microphone and try again.'); };
-      next.onend = () => setRecording(false);
-      setRecognition(next); next.start(); setRecording(true);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true }); const chunks: Blob[] = [];
+      const next = new MediaRecorder(stream); next.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+      next.onstop = () => { stream.getTracks().forEach(track => track.stop()); void understand({ audio: new Blob(chunks, { type: next.mimeType || 'audio/webm' }) }); };
+      next.start(); setRecorder(next); setRecording(true);
     } catch { setMessage('Please allow microphone access, then try again.'); }
   }
   async function confirm() {

@@ -29,7 +29,9 @@ Deno.serve(async (request) => {
     if (Number.isFinite(commandLimit) && (commandCount || 0) >= commandLimit) return reply({ error: 'The monthly voice-command limit has been reached. Ask the owner to increase it.' }, 429);
     const body = await request.json();
     const transcript = typeof body.transcript === 'string' ? body.transcript.trim() : '';
-    if (!transcript) return reply({ error: 'No command was received. Please speak again.' }, 400);
+    const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64 : '';
+    if (!transcript && !audioBase64) return reply({ error: 'No command was received. Please speak again.' }, 400);
+    if (audioBase64.length > 11 * 1024 * 1024) return reply({ error: 'Voice recording is too large. Please keep it under one minute.' }, 413);
     if (transcript.length > 1200) return reply({ error: 'Command is too long. Please make one short request at a time.' }, 400);
 
     const [{ data: customers, error: customerError }, { data: products, error: productError }, { data: aliases }] = await Promise.all([
@@ -52,17 +54,18 @@ Deno.serve(async (request) => {
         payment_type: { type: ['string', 'null'], enum: ['cash', 'credit', null] },
         amount: { type: ['number', 'null'] },
         expense_name: { type: ['string', 'null'] },
+        transcript: { type: 'string' },
         confidence: { type: 'number', minimum: 0, maximum: 1 },
         clarification: { type: ['string', 'null'] }
       },
-      required: ['intent', 'customer_id', 'items', 'payment_type', 'amount', 'expense_name', 'confidence', 'clarification']
+      required: ['intent', 'customer_id', 'items', 'payment_type', 'amount', 'expense_name', 'transcript', 'confidence', 'clarification']
     };
-    const instructions = `You extract ONE Oman Ledger spoken command. The user may mix Arabic and English. Never invent a customer, product, amount, quantity, or price. Use an exact ID only from the lists. If a name is unclear or has more than one reasonable match, use null and explain in clarification. For invoices, use the supplied product price when the person did not clearly say a price. Cash and credit must be explicit; otherwise clarification. For payment use amount and customer_id. For balance use customer_id. For expense use expense_name and amount. Output only the requested schema.\nCUSTOMERS=${JSON.stringify(customerList)}\nPRODUCTS=${JSON.stringify(productList)}`;
+    const instructions = `You extract ONE Oman Ledger spoken command. The user may mix Arabic and English. First transcribe the spoken command faithfully into the transcript field. Never invent a customer, product, amount, quantity, or price. Use an exact ID only from the lists. If a name is unclear or has more than one reasonable match, use null and explain in clarification. For invoices, use the supplied product price when the person did not clearly say a price. Cash and credit must be explicit; otherwise clarification. For payment use amount and customer_id. For balance use customer_id. For expense use expense_name and amount. Output only the requested schema.\nCUSTOMERS=${JSON.stringify(customerList)}\nPRODUCTS=${JSON.stringify(productList)}`;
     const geminiKey = Deno.env.get('GEMINI_API_KEY');
     if (!geminiKey) return reply({ error: 'Gemini is not connected yet. Ask the owner to add the GEMINI_API_KEY secret.' });
     const ai = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
       method: 'POST', headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'gemini-3.5-flash-lite', input: `${instructions}\nUSER COMMAND=${transcript}`, response_format: { type: 'text', mime_type: 'application/json', schema } })
+      body: JSON.stringify({ model: 'gemini-3.5-flash-lite', input: transcript ? `${instructions}\nUSER COMMAND=${transcript}` : [{ type: 'text', text: instructions }, { type: 'audio', data: audioBase64, mime_type: body.mimeType || 'audio/webm' }], response_format: { type: 'text', mime_type: 'application/json', schema } })
     });
     if (!ai.ok) {
       console.error('Gemini command error', ai.status, await ai.text());
@@ -78,8 +81,9 @@ Deno.serve(async (request) => {
     if (result.intent === 'invoice' && (!result.customer_id || !result.items.length || !result.payment_type)) result.clarification ||= 'Please confirm the customer, item, quantity, and whether this is cash or credit.';
     if ((result.intent === 'payment' || result.intent === 'balance') && !result.customer_id) result.clarification ||= 'Please choose the customer.';
     if ((result.intent === 'payment' || result.intent === 'expense') && !(Number(result.amount) > 0)) result.clarification ||= 'Please say an amount greater than zero.';
-    await client.from('voice_command_log').insert({ actor_id: userData.user.id, transcript, intent: result.intent, confidence: result.confidence, result });
-    return reply({ transcript, command: result });
+    const finalTranscript = String(result.transcript || transcript).trim();
+    await client.from('voice_command_log').insert({ actor_id: userData.user.id, transcript: finalTranscript, intent: result.intent, confidence: result.confidence, result });
+    return reply({ transcript: finalTranscript, command: result });
   } catch (error) {
     console.error(error); return reply({ error: 'Could not understand this command. Please try again.' }, 500);
   }
