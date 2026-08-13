@@ -11,7 +11,7 @@ function fileToBase64(file: Blob) {
 }
 
 function audioBufferToWav(buffer: AudioBuffer) {
-  const sampleRate = buffer.sampleRate;
+  const sampleRate = 16000;
   const samples = buffer.length;
   const output = new ArrayBuffer(44 + samples * 2);
   const view = new DataView(output);
@@ -29,7 +29,12 @@ function audioBufferToWav(buffer: AudioBuffer) {
 
 async function convertRecordingToWav(recording: Blob) {
   const context = new AudioContext();
-  try { return audioBufferToWav(await context.decodeAudioData(await recording.arrayBuffer())); }
+  try {
+    const decoded = await context.decodeAudioData(await recording.arrayBuffer());
+    const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+    const source = offline.createBufferSource(); source.buffer = decoded; source.connect(offline.destination); source.start();
+    return audioBufferToWav(await offline.startRendering());
+  }
   finally { await context.close(); }
 }
 
