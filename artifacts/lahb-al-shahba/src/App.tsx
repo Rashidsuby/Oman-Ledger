@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { storage, formatOMR, toDateKey, type SalesUser, type Expense, type Customer, type Invoice, type BusinessSettings, type StaffProfile } from './lib/storage';
 import { supabase } from './lib/supabase';
 import StaffLogin from './pages/StaffLogin';
@@ -17,6 +17,35 @@ import type { VoiceInvoiceDraft } from './lib/voice';
 import './index.css';
 
 type Page = 'home' | 'admin-login' | 'admin-settings' | 'new-sale' | 'ledger' | 'profit-report' | 'manage-data' | 'invoice-history' | 'operations';
+
+const navigation: { page: Page; label: string; icon: string }[] = [
+  { page: 'home', label: 'Overview', icon: '⌂' },
+  { page: 'new-sale', label: 'New invoice', icon: '+' },
+  { page: 'invoice-history', label: 'Invoices', icon: '≡' },
+  { page: 'ledger', label: 'Credit ledger', icon: '◫' },
+  { page: 'manage-data', label: 'Customers & products', icon: '▦' },
+  { page: 'profit-report', label: 'Reports', icon: '◔' },
+  { page: 'operations', label: 'Operations', icon: '◈' },
+  { page: 'admin-settings', label: 'Settings', icon: '⚙' },
+];
+
+function WorkspaceFrame({ page, onNavigate, currentUser, children }: { page: Page; onNavigate: (page: Page) => void; currentUser: SalesUser | null; children: ReactNode }) {
+  const { language, toggleLanguage } = useLanguage();
+  const labels: Partial<Record<Page, string>> = language === 'ar' ? { home: 'الرئيسية', 'new-sale': 'فاتورة جديدة', 'invoice-history': 'الفواتير', ledger: 'سجل الآجل', 'manage-data': 'العملاء والأصناف', 'profit-report': 'التقارير', operations: 'العمليات', 'admin-settings': 'الإعدادات' } : {};
+  const labelFor = (item: typeof navigation[number]) => labels?.[item.page] || item.label;
+  return <div className="workspace-layout" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+    <aside className="workspace-sidebar">
+      <button className="workspace-brand" onClick={() => onNavigate('home')}><span>O</span><b>Oman Ledger</b></button>
+      <nav className="workspace-nav" aria-label="Main navigation">{navigation.map(item => <button key={item.page} className={page === item.page ? 'active' : ''} onClick={() => onNavigate(item.page)}><i>{item.icon}</i><span>{labelFor(item)}</span></button>)}</nav>
+      <div className="workspace-sidebar-footer"><small>{language === 'ar' ? 'تم تسجيل الدخول باسم' : 'Signed in as'}</small><b>{currentUser?.name || 'Staff'}</b></div>
+    </aside>
+    <div className="workspace-main">
+      <header className="workspace-topbar"><div><p>{language === 'ar' ? 'مساحة العمل' : 'BUSINESS WORKSPACE'}</p><h1>{labelFor(navigation.find(item => item.page === page) || navigation[0])}</h1></div><div className="workspace-topbar-actions"><button className="language-button" onClick={toggleLanguage}>{language === 'ar' ? 'English' : 'العربية'}</button><button className="topbar-invoice" onClick={() => onNavigate('new-sale')}>+ {language === 'ar' ? 'فاتورة جديدة' : 'New invoice'}</button></div></header>
+      <section className="workspace-content">{children}</section>
+    </div>
+    <nav className="workspace-mobile-nav" aria-label="Mobile navigation">{navigation.slice(0, 5).map(item => <button key={item.page} className={page === item.page ? 'active' : ''} onClick={() => onNavigate(item.page)}><i>{item.icon}</i><span>{labelFor(item)}</span></button>)}</nav>
+  </div>;
+}
 
 function SelectUserModal({ onSelect, onClose }: { onSelect: (user: SalesUser) => void; onClose: () => void }) {
   const [users, setUsers] = useState<SalesUser[]>([]);
@@ -521,32 +550,16 @@ export default function App() {
     }
   }
 
-  if (page === 'admin-login') {
-    return <AdminLogin onSuccess={() => { setIsAdmin(true); setPage('home'); }} onBack={goHome} />;
-  }
-  if (page === 'admin-settings') {
-    return <AdminSettings onBack={goHome} />;
-  }
-  if (page === 'new-sale') {
-    return <NewSale onBack={goHome} onSaleComplete={goHome} currentUser={currentUser?.name || 'Guest'} voiceDraft={voiceDraft} onVoiceDraftUsed={() => setVoiceDraft(null)} />;
-  }
-  if (page === 'ledger') {
-    return <Ledger isAdmin={isAdmin} currentUser={currentUser?.name || 'Guest'} onBack={goHome} />;
-  }
-  if (page === 'profit-report') {
-    return <ProfitReport onBack={goHome} />;
-  }
-  if (page === 'manage-data') {
-    return <ManageData onBack={goHome} />;
-  }
-  if (page === 'invoice-history') {
-    return <InvoiceHistory isAdmin={isAdmin} currentUser={currentUser?.name || 'Guest'} onBack={goHome} />;
-  }
-  if (page === 'operations') return <Operations onBack={goHome} />;
-
-  return (
-    <>
-      <HomePage
+  let content: ReactNode;
+  if (page === 'admin-login') content = <AdminLogin onSuccess={() => { setIsAdmin(true); setPage('home'); }} onBack={goHome} />;
+  else if (page === 'admin-settings') content = <AdminSettings onBack={goHome} />;
+  else if (page === 'new-sale') content = <NewSale onBack={goHome} onSaleComplete={goHome} currentUser={currentUser?.name || 'Guest'} voiceDraft={voiceDraft} onVoiceDraftUsed={() => setVoiceDraft(null)} />;
+  else if (page === 'ledger') content = <Ledger isAdmin={isAdmin} currentUser={currentUser?.name || 'Guest'} onBack={goHome} />;
+  else if (page === 'profit-report') content = <ProfitReport onBack={goHome} />;
+  else if (page === 'manage-data') content = <ManageData onBack={goHome} />;
+  else if (page === 'invoice-history') content = <InvoiceHistory isAdmin={isAdmin} currentUser={currentUser?.name || 'Guest'} onBack={goHome} />;
+  else if (page === 'operations') content = <Operations onBack={goHome} />;
+  else content = <HomePage
         isAdmin={isAdmin}
         currentUser={currentUser}
         onNavigate={setPage}
@@ -554,7 +567,10 @@ export default function App() {
         onAdminLogout={() => setIsAdmin(false)}
         onSelectUser={() => setShowUserSelect(true)}
         onStartSale={handleStartSale}
-      />
+      />;
+
+  return <>
+      <WorkspaceFrame page={page} onNavigate={setPage} currentUser={currentUser}>{content}</WorkspaceFrame>
       <VoiceAssistant onInvoiceDraft={draft => { setVoiceDraft(draft); setPage('new-sale'); }} />
       {showUserSelect && (
         <SelectUserModal
@@ -562,6 +578,5 @@ export default function App() {
           onClose={() => { setShowUserSelect(false); setPendingNavigate(null); }}
         />
       )}
-    </>
-  );
+    </>;
 }
