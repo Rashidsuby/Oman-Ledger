@@ -12,6 +12,13 @@ type Product = { id: string; name: string; default_price: number | string | null
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
+function parseModelJson(raw: string) {
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const start = cleaned.indexOf('{'); const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end < start) throw new Error('Gemini did not return a JSON command.');
+  return JSON.parse(cleaned.slice(start, end + 1));
+}
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (request.method !== 'POST') return reply({ error: 'Method not allowed' }, 405);
@@ -60,7 +67,7 @@ Deno.serve(async (request) => {
       },
       required: ['intent', 'customer_id', 'items', 'payment_type', 'amount', 'expense_name', 'transcript', 'confidence', 'clarification']
     };
-    const instructions = `You extract ONE Oman Ledger spoken command. The user may mix Arabic and English. First transcribe the spoken command faithfully into the transcript field. Never invent a customer, product, amount, quantity, or price. Use an exact ID only from the lists. If a name is unclear or has more than one reasonable match, use null and explain in clarification. For invoices, use the supplied product price when the person did not clearly say a price. Cash and credit must be explicit; otherwise clarification. For payment use amount and customer_id. For balance use customer_id. For expense use expense_name and amount. Output only the requested schema.\nCUSTOMERS=${JSON.stringify(customerList)}\nPRODUCTS=${JSON.stringify(productList)}`;
+    const instructions = `You extract ONE Oman Ledger spoken command. The user may mix Arabic and English. First transcribe the spoken command faithfully into the transcript field. Never invent a customer, product, amount, quantity, or price. Use an exact ID only from the lists. If a name is unclear or has more than one reasonable match, use null and explain in clarification. For invoices, use the supplied product price when the person did not clearly say a price. Cash and credit must be explicit; otherwise clarification. For payment use amount and customer_id. For balance use customer_id. For expense use expense_name and amount. Return ONLY one JSON object; no markdown or explanation.\nJSON_SCHEMA=${JSON.stringify(schema)}\nCUSTOMERS=${JSON.stringify(customerList)}\nPRODUCTS=${JSON.stringify(productList)}`;
     const geminiKey = Deno.env.get('GEMINI_API_KEY');
     if (!geminiKey) return reply({ error: 'Gemini is not connected yet. Ask the owner to add the GEMINI_API_KEY secret.' });
     const parts = transcript
@@ -68,10 +75,7 @@ Deno.serve(async (request) => {
       : [{ text: instructions }, { inlineData: { data: audioBase64, mimeType: body.mimeType || 'audio/wav' } }];
     const ai = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
       method: 'POST', headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: { responseFormat: { text: { mimeType: 'application/json', schema } }, maxOutputTokens: 900 }
-      })
+      body: JSON.stringify({ contents: [{ role: 'user', parts }] })
     });
     if (!ai.ok) {
       const providerError = await ai.text();
@@ -81,7 +85,7 @@ Deno.serve(async (request) => {
     const aiData = await ai.json();
     const raw = aiData.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || '').join('').trim();
     if (!raw) return reply({ error: 'Gemini returned no command. Please use a shorter recording and try again.' });
-    const result = JSON.parse(raw);
+    const result = parseModelJson(raw);
     const validCustomerIds = new Set(customerList.map(x => x.id));
     const productById = new Map(productList.map(x => [x.id, x]));
     if (result.customer_id && !validCustomerIds.has(result.customer_id)) result.customer_id = null;
