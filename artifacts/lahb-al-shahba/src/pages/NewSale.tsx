@@ -392,9 +392,9 @@ export default function NewSale({ onBack, onSaleComplete, currentUser, voiceDraf
               style={{ width: '100%', padding: '0.65rem', borderRadius: '0.5rem', border: '1px solid hsl(45 15% 22%)', background: 'hsl(0 0% 10%)', color: '#fff', fontSize: '0.88rem', boxSizing: 'border-box' }} />
 
             {showCustomerDropdown && filteredCustomers.length > 0 && !selectedCustomer && (
-              <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: 'hsl(0 0% 12%)', border: '1px solid hsl(45 15% 22%)', borderRadius: '0.5rem', zIndex: 100, maxHeight: 200, overflowY: 'auto', marginTop: 2 }}>
+              <div className="customer-dropdown" style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: 'hsl(0 0% 12%)', border: '1px solid hsl(45 15% 22%)', borderRadius: '0.5rem', zIndex: 100, maxHeight: 200, overflowY: 'auto', marginTop: 2 }}>
                 {filteredCustomers.map(c => (
-                  <div key={c.id} onClick={() => { setSelectedCustomer(c); setCustomerSearch(''); setShowCustomerDropdown(false); }}
+                  <div className="customer-option" key={c.id} onClick={() => { setSelectedCustomer(c); setCustomerSearch(''); setShowCustomerDropdown(false); }}
                     style={{ padding: '0.6rem 0.85rem', cursor: 'pointer', borderBottom: '1px solid hsl(45 15% 15%)' }}
                     onMouseEnter={e => (e.currentTarget.style.background = 'hsl(45 80% 52% / 0.1)')}
                     onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
@@ -481,7 +481,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser, voiceDraf
           )}
 
           {items.map((item, idx) => (
-            <div key={idx} style={{ background: 'hsl(0 0% 10%)', borderRadius: '0.5rem', padding: '0.75rem', marginBottom: '0.6rem', border: '1px solid hsl(45 15% 16%)' }}>
+            <div className="invoice-line" key={idx} style={{ background: 'hsl(0 0% 10%)', borderRadius: '0.5rem', padding: '0.75rem', marginBottom: '0.6rem', border: '1px solid hsl(45 15% 16%)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
                 <span style={{ color: 'hsl(0 0% 55%)', fontSize: '0.72rem', fontWeight: 700 }}>ITEM {idx + 1}</span>
                 <button onClick={() => removeItem(idx)} style={{ background: 'none', border: 'none', color: 'hsl(0 70% 60%)', cursor: 'pointer', fontSize: '1.1rem', lineHeight: 1 }}>×</button>
@@ -525,7 +525,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser, voiceDraf
               { key: 'credit', label: 'Credit', color: 'hsl(30 90% 60%)', bg: 'hsl(30 90% 60% / 0.15)' },
               { key: 'partial', label: 'Partial', color: 'hsl(200 80% 60%)', bg: 'hsl(200 80% 60% / 0.15)' },
             ] as const).map(({ key, label, color, bg }) => (
-              <button key={key} onClick={() => setPaymentType(key)} style={{
+              <button className={`payment-option ${paymentType === key ? 'selected' : ''}`} key={key} onClick={() => setPaymentType(key)} style={{
                 padding: '0.75rem 0.4rem', borderRadius: '0.5rem', fontWeight: 700, cursor: 'pointer', fontSize: '0.85rem',
                 border: paymentType === key ? `2px solid ${color}` : '2px solid hsl(45 15% 18%)',
                 background: paymentType === key ? bg : 'hsl(0 0% 10%)',
