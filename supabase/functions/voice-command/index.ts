@@ -65,7 +65,7 @@ Deno.serve(async (request) => {
     if (!geminiKey) return reply({ error: 'Gemini is not connected yet. Ask the owner to add the GEMINI_API_KEY secret.' });
     const ai = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
       method: 'POST', headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'gemini-3.5-flash-lite', input: transcript ? `${instructions}\nUSER COMMAND=${transcript}` : [{ type: 'text', text: instructions }, { type: 'audio', data: audioBase64, mime_type: body.mimeType || 'audio/webm' }], response_format: { type: 'text', mime_type: 'application/json', schema } })
+      body: JSON.stringify({ model: 'gemini-3.6-flash', input: transcript ? `${instructions}\nUSER COMMAND=${transcript}` : [{ type: 'text', text: instructions }, { type: 'audio', data: audioBase64, mime_type: body.mimeType || 'audio/webm' }], response_format: { type: 'text', mime_type: 'application/json', schema } })
     });
     if (!ai.ok) {
       console.error('Gemini command error', ai.status, await ai.text());
