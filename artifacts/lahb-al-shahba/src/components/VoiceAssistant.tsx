@@ -10,6 +10,29 @@ function fileToBase64(file: Blob) {
   return new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] || ''); reader.onerror = reject; reader.readAsDataURL(file); });
 }
 
+function audioBufferToWav(buffer: AudioBuffer) {
+  const sampleRate = buffer.sampleRate;
+  const samples = buffer.length;
+  const output = new ArrayBuffer(44 + samples * 2);
+  const view = new DataView(output);
+  const writeText = (offset: number, text: string) => [...text].forEach((character, index) => view.setUint8(offset + index, character.charCodeAt(0)));
+  writeText(0, 'RIFF'); view.setUint32(4, 36 + samples * 2, true); writeText(8, 'WAVE'); writeText(12, 'fmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true); writeText(36, 'data'); view.setUint32(40, samples * 2, true);
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index));
+  for (let index = 0; index < samples; index++) {
+    const mixed = channels.reduce((sum, channel) => sum + channel[index], 0) / channels.length;
+    view.setInt16(44 + index * 2, Math.max(-1, Math.min(1, mixed)) * 0x7fff, true);
+  }
+  return new Blob([output], { type: 'audio/wav' });
+}
+
+async function convertRecordingToWav(recording: Blob) {
+  const context = new AudioContext();
+  try { return audioBufferToWav(await context.decodeAudioData(await recording.arrayBuffer())); }
+  finally { await context.close(); }
+}
+
 export default function VoiceAssistant({ onInvoiceDraft }: { onInvoiceDraft: (draft: VoiceInvoiceDraft) => void }) {
   const { language } = useLanguage();
   const [open, setOpen] = useState(false); const [recording, setRecording] = useState(false); const [loading, setLoading] = useState(false);
@@ -52,7 +75,13 @@ export default function VoiceAssistant({ onInvoiceDraft }: { onInvoiceDraft: (dr
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true }); const chunks: Blob[] = [];
       const next = new MediaRecorder(stream); next.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-      next.onstop = () => { stream.getTracks().forEach(track => track.stop()); void understand({ audio: new Blob(chunks, { type: next.mimeType || 'audio/webm' }) }); };
+      next.onstop = () => {
+        stream.getTracks().forEach(track => track.stop());
+        void (async () => {
+          try { await understand({ audio: await convertRecordingToWav(new Blob(chunks, { type: next.mimeType || 'audio/webm' })) }); }
+          catch { setMessage('Could not prepare this voice recording. Please use a short recording or type the command.'); }
+        })();
+      };
       next.start(); setRecorder(next); setRecording(true);
     } catch { setMessage('Please allow microphone access, then try again.'); }
   }
