@@ -1,4 +1,4 @@
-// Supabase Edge Function. The OpenAI key is stored as an Edge Function secret,
+// Supabase Edge Function. The Gemini key is stored as an Edge Function secret,
 // never in Vercel or the browser.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -28,22 +28,7 @@ Deno.serve(async (request) => {
     const { count: commandCount } = await client.from('voice_command_log').select('id', { count: 'exact', head: true }).gte('created_at', monthStart.toISOString());
     if (Number.isFinite(commandLimit) && (commandCount || 0) >= commandLimit) return reply({ error: 'The monthly voice-command limit has been reached. Ask the owner to increase it.' }, 429);
     const body = await request.json();
-    let transcript = typeof body.transcript === 'string' ? body.transcript.trim() : '';
-    if (!transcript && typeof body.audioBase64 === 'string') {
-      const audioBytes = Uint8Array.from(atob(body.audioBase64), c => c.charCodeAt(0));
-      if (audioBytes.byteLength > 8 * 1024 * 1024) return reply({ error: 'Voice recording is too large. Please keep it under one minute.' }, 413);
-      const audioForm = new FormData();
-      audioForm.append('file', new Blob([audioBytes], { type: body.mimeType || 'audio/webm' }), 'voice-command.webm');
-      audioForm.append('model', 'gpt-4o-mini-transcribe');
-      audioForm.append('response_format', 'json');
-      audioForm.append('prompt', 'Oman business ledger. Arabic and English customer and product names. Preserve numbers and Omani Rial amounts exactly.');
-      const transcription = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${Deno.env.get('OPENAI_API_KEY')}` }, body: audioForm });
-      if (!transcription.ok) {
-        console.error('OpenAI transcription error', transcription.status, await transcription.text());
-        return reply({ error: `AI transcription was rejected (${transcription.status}). Check OpenAI API billing and the stored API key.` });
-      }
-      const transcriptionData = await transcription.json(); transcript = String(transcriptionData.text || '').trim();
-    }
+    const transcript = typeof body.transcript === 'string' ? body.transcript.trim() : '';
     if (!transcript) return reply({ error: 'No command was received. Please speak again.' }, 400);
     if (transcript.length > 1200) return reply({ error: 'Command is too long. Please make one short request at a time.' }, 400);
 
@@ -73,13 +58,15 @@ Deno.serve(async (request) => {
       required: ['intent', 'customer_id', 'items', 'payment_type', 'amount', 'expense_name', 'confidence', 'clarification']
     };
     const instructions = `You extract ONE Oman Ledger spoken command. The user may mix Arabic and English. Never invent a customer, product, amount, quantity, or price. Use an exact ID only from the lists. If a name is unclear or has more than one reasonable match, use null and explain in clarification. For invoices, use the supplied product price when the person did not clearly say a price. Cash and credit must be explicit; otherwise clarification. For payment use amount and customer_id. For balance use customer_id. For expense use expense_name and amount. Output only the requested schema.\nCUSTOMERS=${JSON.stringify(customerList)}\nPRODUCTS=${JSON.stringify(productList)}`;
-    const ai = await fetch('https://api.openai.com/v1/responses', {
-      method: 'POST', headers: { Authorization: `Bearer ${Deno.env.get('OPENAI_API_KEY')}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'gpt-4o-mini', instructions, input: transcript, text: { format: { type: 'json_schema', name: 'ledger_voice_command', strict: true, schema } } })
+    const geminiKey = Deno.env.get('GEMINI_API_KEY');
+    if (!geminiKey) return reply({ error: 'Gemini is not connected yet. Ask the owner to add the GEMINI_API_KEY secret.' });
+    const ai = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST', headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-3.5-flash-lite', input: `${instructions}\nUSER COMMAND=${transcript}`, response_format: { type: 'text', mime_type: 'application/json', schema } })
     });
     if (!ai.ok) {
-      console.error('OpenAI command error', ai.status, await ai.text());
-      return reply({ error: `AI command understanding was rejected (${ai.status}). Check OpenAI API billing and the stored API key.` });
+      console.error('Gemini command error', ai.status, await ai.text());
+      return reply({ error: `Gemini could not understand the command (${ai.status}). Check the free-tier API key and try again.` });
     }
     const aiData = await ai.json();
     const raw = aiData.output_text;
