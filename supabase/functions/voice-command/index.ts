@@ -38,7 +38,10 @@ Deno.serve(async (request) => {
       audioForm.append('response_format', 'json');
       audioForm.append('prompt', 'Oman business ledger. Arabic and English customer and product names. Preserve numbers and Omani Rial amounts exactly.');
       const transcription = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${Deno.env.get('OPENAI_API_KEY')}` }, body: audioForm });
-      if (!transcription.ok) return reply({ error: 'Voice transcription is temporarily unavailable.' }, 502);
+      if (!transcription.ok) {
+        console.error('OpenAI transcription error', transcription.status, await transcription.text());
+        return reply({ error: `AI transcription was rejected (${transcription.status}). Check OpenAI API billing and the stored API key.` });
+      }
       const transcriptionData = await transcription.json(); transcript = String(transcriptionData.text || '').trim();
     }
     if (!transcript) return reply({ error: 'No command was received. Please speak again.' }, 400);
@@ -74,7 +77,10 @@ Deno.serve(async (request) => {
       method: 'POST', headers: { Authorization: `Bearer ${Deno.env.get('OPENAI_API_KEY')}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: 'gpt-4o-mini', instructions, input: transcript, text: { format: { type: 'json_schema', name: 'ledger_voice_command', strict: true, schema } } })
     });
-    if (!ai.ok) return reply({ error: 'AI command understanding is temporarily unavailable.' }, 502);
+    if (!ai.ok) {
+      console.error('OpenAI command error', ai.status, await ai.text());
+      return reply({ error: `AI command understanding was rejected (${ai.status}). Check OpenAI API billing and the stored API key.` });
+    }
     const aiData = await ai.json();
     const raw = aiData.output_text;
     const result = JSON.parse(raw);

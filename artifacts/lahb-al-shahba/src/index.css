@@ -342,3 +342,17 @@ body { background-color: #f6f6f7 !important; color: #202223 !important; }
 .workspace-content .invoice-page .payment-option { background: #fff !important; color: #4a4e52 !important; border-color: #babfc3 !important; }.workspace-content .invoice-page .payment-option.selected { background: #e8f5ee !important; color: #006e52 !important; border-color: #008060 !important; }
 .voice-fab { right: 24px !important; bottom: 82px !important; z-index: 500 !important; min-height: 50px !important; padding: 0 18px !important; background: #008060 !important; color: #fff !important; border: 2px solid #fff !important; box-shadow: 0 8px 24px rgb(0 80 60 / 32%) !important; }
 @media (min-width: 861px) { .voice-fab { bottom: 24px !important; } }
+
+/* React normalizes inline HSL values to RGB in the browser. These rules remove every remaining legacy dark surface globally. */
+.workspace-content [style*="background: rgb(13, 13, 13)"],
+.workspace-content [style*="background: rgb(20, 20, 20)"],
+.workspace-content [style*="background: rgb(26, 26, 26)"],
+.workspace-content [style*="background: rgb(31, 31, 31)"] { background: #fff !important; border-color: #e1e3e5 !important; }
+.workspace-content [style*="color: rgb(255, 255, 255)"],
+.workspace-content [style*="color: rgb(247, 247, 247)"] { color: #202223 !important; }
+.workspace-content [style*="color: rgb(179, 179, 179)"],
+.workspace-content [style*="color: rgb(166, 166, 166)"],
+.workspace-content [style*="color: rgb(140, 140, 140)"],
+.workspace-content [style*="color: rgb(115, 115, 115)"],
+.workspace-content [style*="color: rgb(102, 102, 102)"] { color: #6d7175 !important; }
+.workspace-content .invoice-page .customer-dropdown, .workspace-content .invoice-page .invoice-line { background: #fff !important; }
