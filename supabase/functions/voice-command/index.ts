@@ -63,9 +63,15 @@ Deno.serve(async (request) => {
     const instructions = `You extract ONE Oman Ledger spoken command. The user may mix Arabic and English. First transcribe the spoken command faithfully into the transcript field. Never invent a customer, product, amount, quantity, or price. Use an exact ID only from the lists. If a name is unclear or has more than one reasonable match, use null and explain in clarification. For invoices, use the supplied product price when the person did not clearly say a price. Cash and credit must be explicit; otherwise clarification. For payment use amount and customer_id. For balance use customer_id. For expense use expense_name and amount. Output only the requested schema.\nCUSTOMERS=${JSON.stringify(customerList)}\nPRODUCTS=${JSON.stringify(productList)}`;
     const geminiKey = Deno.env.get('GEMINI_API_KEY');
     if (!geminiKey) return reply({ error: 'Gemini is not connected yet. Ask the owner to add the GEMINI_API_KEY secret.' });
-    const ai = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    const parts = transcript
+      ? [{ text: `${instructions}\nUSER COMMAND=${transcript}` }]
+      : [{ text: instructions }, { inlineData: { data: audioBase64, mimeType: body.mimeType || 'audio/wav' } }];
+    const ai = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
       method: 'POST', headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'gemini-3.6-flash', input: transcript ? `${instructions}\nUSER COMMAND=${transcript}` : [{ type: 'text', text: instructions }, { type: 'audio', data: audioBase64, mime_type: body.mimeType || 'audio/webm' }], response_format: { type: 'text', mime_type: 'application/json', schema } })
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: { responseFormat: { text: { mimeType: 'application/json', schema } }, maxOutputTokens: 900 }
+      })
     });
     if (!ai.ok) {
       const providerError = await ai.text();
@@ -73,7 +79,8 @@ Deno.serve(async (request) => {
       return reply({ error: `Gemini configuration error (${ai.status}): ${providerError.slice(0, 420)}` });
     }
     const aiData = await ai.json();
-    const raw = aiData.output_text;
+    const raw = aiData.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || '').join('').trim();
+    if (!raw) return reply({ error: 'Gemini returned no command. Please use a shorter recording and try again.' });
     const result = JSON.parse(raw);
     const validCustomerIds = new Set(customerList.map(x => x.id));
     const productById = new Map(productList.map(x => [x.id, x]));
