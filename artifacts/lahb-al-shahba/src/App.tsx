@@ -35,7 +35,7 @@ function WorkspaceFrame({ page, onNavigate, currentUser, children }: { page: Pag
   const labelFor = (item: typeof navigation[number]) => labels?.[item.page] || item.label;
   return <div className="workspace-layout" dir={language === 'ar' ? 'rtl' : 'ltr'}>
     <aside className="workspace-sidebar">
-      <button className="workspace-brand" onClick={() => onNavigate('home')}><span>O</span><b>Oman Ledger</b></button>
+      <button className="workspace-brand" onClick={() => onNavigate('home')}><span>ل</span><b><em>LAHB AL SHAHBA</em><small lang="ar">لهب الشهباء</small></b></button>
       <nav className="workspace-nav" aria-label="Main navigation">{navigation.map(item => <button key={item.page} className={page === item.page ? 'active' : ''} onClick={() => onNavigate(item.page)}><i>{item.icon}</i><span>{labelFor(item)}</span></button>)}</nav>
       <div className="workspace-sidebar-footer"><small>{language === 'ar' ? 'تم تسجيل الدخول باسم' : 'Signed in as'}</small><b>{currentUser?.name || 'Staff'}</b></div>
     </aside>

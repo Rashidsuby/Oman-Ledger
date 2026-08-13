@@ -356,3 +356,35 @@ body { background-color: #f6f6f7 !important; color: #202223 !important; }
 .workspace-content [style*="color: rgb(115, 115, 115)"],
 .workspace-content [style*="color: rgb(102, 102, 102)"] { color: #6d7175 !important; }
 .workspace-content .invoice-page .customer-dropdown, .workspace-content .invoice-page .invoice-line { background: #fff !important; }
+
+/* LAHB AL SHAHBA brand system — a single calm, professional light visual language. */
+:root {
+  --background: 210 20% 98%; --foreground: 210 9% 13%; --border: 210 12% 89%;
+  --card: 0 0% 100%; --card-foreground: 210 9% 13%; --card-border: 210 12% 89%;
+  --popover: 0 0% 100%; --popover-foreground: 210 9% 13%; --popover-border: 210 12% 89%;
+  --primary: 160 100% 25%; --primary-foreground: 0 0% 100%;
+  --secondary: 210 20% 96%; --secondary-foreground: 210 9% 25%; --muted: 210 20% 96%; --muted-foreground: 210 5% 43%;
+  --accent: 160 42% 92%; --accent-foreground: 160 100% 21%; --input: 210 12% 77%; --ring: 160 100% 25%;
+  --gold: 160 100% 25%; --gold-dark: 160 100% 21%; --radius: .625rem;
+}
+
+/* These selectors also cover legacy pages and dialogs rendered outside the workspace shell. */
+#root [style*="background: rgb(13, 13, 13)"], #root [style*="background: rgb(20, 20, 20)"], #root [style*="background: rgb(26, 26, 26)"], #root [style*="background: rgb(31, 31, 31)"] { background: #fff !important; border-color: #e1e3e5 !important; }
+#root [style*="color: rgb(255, 255, 255)"], #root [style*="color: rgb(247, 247, 247)"] { color: #202223 !important; }
+#root [style*="color: rgb(230, 178, 0)"], #root [style*="color: rgb(255, 187, 0)"], #root [style*="color: rgb(230, 184, 0)"] { color: #008060 !important; }
+#root [style*="border: 1px solid rgb(69, 65, 46)"], #root [style*="border-top: 1px solid rgb(51, 49, 41)"] { border-color: #e1e3e5 !important; }
+#root .luxury-card { background: #fff !important; border-color: #e1e3e5 !important; box-shadow: 0 1px 2px rgb(15 23 42 / 6%) !important; }
+#root .btn-gold { background: #008060 !important; color: #fff !important; box-shadow: none !important; }
+#root .btn-outline-gold { background: #fff !important; color: #006e52 !important; border-color: #008060 !important; }
+#root .btn-ghost { background: #fff !important; color: #202223 !important; border-color: #babfc3 !important; }
+#root input, #root select, #root textarea { background: #fff !important; color: #202223 !important; border-color: #babfc3 !important; }
+
+.workspace-brand { align-items: center !important; }.workspace-brand > span { background: #008060 !important; font-family: Tahoma, Arial, sans-serif; }.workspace-brand b { display: grid; gap: 2px; text-align: left; line-height: 1.05; }.workspace-brand b em { font-size: .78rem; font-style: normal; letter-spacing: .025em; }.workspace-brand b small { color: #6d7175; font-size: .72rem; font-weight: 600; }
+
+.lahb-login-page { min-height: 100vh; display: grid; grid-template-columns: minmax(360px, 1fr) minmax(390px, 1fr); background: #f7f8f8; color: #202223; }
+.lahb-login-intro { position: relative; display: flex; flex-direction: column; justify-content: space-between; min-height: 100%; padding: 42px clamp(34px, 8vw, 120px); overflow: hidden; color: #fff; background: radial-gradient(circle at 8% 85%, rgb(39 174 122 / 30%), transparent 31%), linear-gradient(145deg, #004c3a, #007a5c 65%, #0b926f); }
+.lahb-login-intro::after { content: ''; position: absolute; right: -16vw; bottom: -30vw; width: 64vw; height: 64vw; border: 1px solid rgb(255 255 255 / 17%); border-radius: 50%; box-shadow: 0 0 0 50px rgb(255 255 255 / 5%), 0 0 0 105px rgb(255 255 255 / 4%); }
+.lahb-login-brand, .lahb-login-mobile-brand { display: flex; align-items: center; gap: 12px; position: relative; z-index: 1; }.lahb-login-brand > span, .lahb-login-mobile-brand > span { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: #fff; color: #008060; font-family: Tahoma, Arial, sans-serif; font-size: 1.55rem; font-weight: 800; }.lahb-login-brand b, .lahb-login-mobile-brand b { display: block; font-size: .92rem; letter-spacing: .055em; }.lahb-login-brand small, .lahb-login-mobile-brand small { display: block; margin-top: 3px; font-family: Tahoma, Arial, sans-serif; font-size: .82rem; opacity: .84; }
+.lahb-login-copy { position: relative; z-index: 1; max-width: 430px; padding-bottom: 10vh; }.lahb-login-copy p, .lahb-login-kicker { margin: 0 0 14px; color: #8ff0cc; font-size: .72rem; font-weight: 800; letter-spacing: .12em; }.lahb-login-copy h2 { margin: 0; color: #fff; font-size: clamp(2.2rem, 3.5vw, 3.65rem); line-height: 1.06; letter-spacing: -.055em; }.lahb-login-copy > span { display: block; margin-top: 20px; color: rgb(255 255 255 / 76%); font-size: 1rem; }
+.lahb-login-card { align-self: center; width: min(100% - 48px, 410px); margin: 0 auto; padding: 44px 0; }.lahb-login-card h1 { margin: 0; color: #202223; font-size: 1.8rem; letter-spacing: -.04em; }.lahb-login-description { margin: 12px 0 28px; color: #6d7175; line-height: 1.5; font-size: .93rem; }.lahb-login-card label { display: grid; gap: 8px; margin-top: 16px; color: #303436; font-size: .83rem; font-weight: 750; }.lahb-login-card label input { min-height: 46px; box-sizing: border-box; padding: 0 13px; border: 1px solid #babfc3 !important; border-radius: 8px; color: #202223 !important; background: #fff !important; transition: box-shadow .16s, border-color .16s; }.lahb-login-card label input:focus { border-color: #008060 !important; box-shadow: 0 0 0 3px rgb(0 128 96 / 14%) !important; }.lahb-login-submit { width: 100%; min-height: 48px; margin-top: 26px; border: 0; border-radius: 8px; background: #008060; color: #fff; font-weight: 800; cursor: pointer; transition: background .16s, transform .16s; }.lahb-login-submit:hover:not(:disabled) { background: #006e52; transform: translateY(-1px); }.lahb-login-submit:disabled { opacity: .7; cursor: wait; }.lahb-login-error { margin: 14px 0 -7px; padding: 10px 12px; border-radius: 7px; background: #ffebe6; color: #b42318; font-size: .82rem; }.lahb-login-footer { margin: 35px 0 0; color: #4a4e52; text-align: center; font-size: .75rem; font-weight: 750; letter-spacing: .03em; }.lahb-login-footer span { color: #8c9196; font-weight: 500; letter-spacing: 0; }.lahb-login-mobile-brand { display: none; color: #202223; }.lahb-login-mobile-brand > span { background: #008060; color: #fff; }.lahb-login-mobile-brand small { color: #6d7175; opacity: 1; }
+@media (max-width: 760px) { .lahb-login-page { display: block; padding: 24px 0; }.lahb-login-intro { display: none; }.lahb-login-card { width: min(100% - 40px, 410px); padding: 26px 0; }.lahb-login-mobile-brand { display: flex; margin-bottom: 48px; }.lahb-login-card h1 { font-size: 1.6rem; } }
