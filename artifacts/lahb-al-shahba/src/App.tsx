@@ -10,15 +10,17 @@ import ProfitReport from './pages/ProfitReport';
 import ManageData from './pages/ManageData';
 import InvoiceHistory from './pages/InvoiceHistory';
 import Operations from './pages/Operations';
+import Commission from './pages/Commission';
 import { useLanguage } from './lib/language';
 import VoiceAssistant from './components/VoiceAssistant';
 import AutomationCenter from './components/AutomationCenter';
 import type { VoiceInvoiceDraft } from './lib/voice';
 import './index.css';
 
-type Page = 'home' | 'admin-login' | 'admin-settings' | 'new-sale' | 'ledger' | 'profit-report' | 'manage-data' | 'invoice-history' | 'operations';
+type Page = 'home' | 'admin-login' | 'admin-settings' | 'new-sale' | 'ledger' | 'profit-report' | 'manage-data' | 'invoice-history' | 'operations' | 'commission';
 
 const navigation: { page: Page; label: string; icon: string }[] = [
+  { page: 'commission', label: 'My commission', icon: '★' },
   { page: 'home', label: 'Overview', icon: '⌂' },
   { page: 'new-sale', label: 'New invoice', icon: '+' },
   { page: 'invoice-history', label: 'Invoices', icon: '≡' },
@@ -559,6 +561,7 @@ export default function App() {
   else if (page === 'manage-data') content = <ManageData onBack={goHome} />;
   else if (page === 'invoice-history') content = <InvoiceHistory isAdmin={isAdmin} currentUser={currentUser?.name || 'Guest'} onBack={goHome} />;
   else if (page === 'operations') content = <Operations onBack={goHome} />;
+  else if (page === 'commission') content = <Commission />;
   else content = <HomePage
         isAdmin={isAdmin}
         currentUser={currentUser}

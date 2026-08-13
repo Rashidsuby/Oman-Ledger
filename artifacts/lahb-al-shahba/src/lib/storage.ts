@@ -72,6 +72,16 @@ export interface Expense {
   createdBy: string;
 }
 
+export interface CommissionEntry {
+  id: number;
+  invoiceNumber: number;
+  quantity: number;
+  ratePerQuantity: number;
+  amount: number;
+  status: 'pending' | 'paid' | 'voided';
+  createdAt: string;
+}
+
 export interface DailySummary {
   date: string;
   sales: number;
@@ -277,6 +287,18 @@ export const storage = {
   getInvoices: async (): Promise<Invoice[]> => {
     const { data } = await supabase.from('invoices').select('*').order('invoice_number', { ascending: false });
     return (data || []).map(mapInvoice);
+  },
+
+  getMyCommissionEntries: async (): Promise<CommissionEntry[]> => {
+    const { data, error } = await supabase.from('staff_commission_entries')
+      .select('id,invoice_number,quantity,rate_per_quantity,amount,status,created_at')
+      .order('created_at', { ascending: false });
+    throwIfError(error);
+    return (data || []).map(entry => ({
+      id: Number(entry.id), invoiceNumber: Number(entry.invoice_number), quantity: Number(entry.quantity),
+      ratePerQuantity: Number(entry.rate_per_quantity), amount: Number(entry.amount),
+      status: entry.status as CommissionEntry['status'], createdAt: entry.created_at,
+    }));
   },
 
   findPossibleDuplicateInvoice: async (customerId: string, total: number, items: InvoiceItem[]): Promise<Invoice | null> => {
