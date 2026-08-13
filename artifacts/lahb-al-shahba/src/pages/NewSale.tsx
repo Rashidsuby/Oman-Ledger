@@ -1,11 +1,15 @@
 import { useState, useCallback, useEffect } from 'react';
 import { storage, type Customer, type Product, type InvoiceItem, formatOMR } from '../lib/storage';
-import { generateInvoicePDF, shareInvoiceAsPDF } from '../lib/pdf';
+import { generateInvoicePDF, printInvoicePDF, shareInvoiceAsPDF } from '../lib/pdf';
+import { useLanguage } from '../lib/language';
+import type { VoiceInvoiceDraft } from '../lib/voice';
 
 interface Props {
   onBack: () => void;
   onSaleComplete: () => void;
   currentUser: string;
+  voiceDraft?: VoiceInvoiceDraft | null;
+  onVoiceDraftUsed?: () => void;
 }
 
 function QuickAddCustomer({ onAdd, onClose }: { onAdd: (c: Customer) => void; onClose: () => void }) {
@@ -46,7 +50,8 @@ function QuickAddCustomer({ onAdd, onClose }: { onAdd: (c: Customer) => void; on
   );
 }
 
-export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) {
+export default function NewSale({ onBack, onSaleComplete, currentUser, voiceDraft, onVoiceDraftUsed }: Props) {
+  const { language, t } = useLanguage();
   const [allCustomers, setAllCustomers] = useState<Customer[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loadingData, setLoadingData] = useState(true);
@@ -68,6 +73,8 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
 
   const [showAddCustomer, setShowAddCustomer] = useState(false);
   const [pdfDataUri, setPdfDataUri] = useState<string | null>(null);
+  const [draftInvoice, setDraftInvoice] = useState<import('../lib/storage').Invoice | null>(null);
+  const [draftBalance, setDraftBalance] = useState(0);
   const [savedInvoice, setSavedInvoice] = useState<{
     customerName: string; phone: string; total: number;
     balance: number; number: number; amountPaid: number;
@@ -83,6 +90,15 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
       setLoadingData(false);
     });
   }, []);
+
+  useEffect(() => {
+    if (!voiceDraft) return;
+    setSelectedCustomer(voiceDraft.customer);
+    setCustomerSearch('');
+    setItems([voiceDraft.item]);
+    setPaymentType(voiceDraft.paymentType);
+    onVoiceDraftUsed?.();
+  }, [voiceDraft, onVoiceDraftUsed]);
 
  const filteredCustomers = customerSearch.length > 0
   ? allCustomers.filter(c =>
@@ -147,13 +163,6 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
     const actual = Math.min(amount, selectedCustomer.balance || 0);
     setRecordingPrevPayment(true);
     const newBalance = await storage.recordPayment(selectedCustomer.id, actual);
-    await storage.addPaymentRecord({
-      customerId: selectedCustomer.id,
-      customerName: selectedCustomer.name,
-      amount: actual,
-      type: 'partial',
-      recordedBy: currentUser,
-    });
     // Update customer balance locally
     setSelectedCustomer(prev => prev ? { ...prev, balance: newBalance } : null);
     setAllCustomers(prev => prev.map(c =>
@@ -166,13 +175,14 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
     setRecordingPrevPayment(false);
   }
 
-  const handleSave = useCallback(async () => {
+  const handlePreview = useCallback(async () => {
     if (!selectedCustomer || items.length === 0 || saving) return;
     if (paymentType === 'partial' && (partialPaid <= 0 || partialPaid >= totalAmount)) {
       alert('Partial amount must be greater than 0 and less than total.');
       return;
     }
-    setSaving(true);
+    const duplicate = await storage.findPossibleDuplicateInvoice(selectedCustomer.id, totalAmount, items);
+    if (duplicate && !window.confirm(`Possible duplicate: invoice #${String(duplicate.invoiceNumber).padStart(4, '0')} for ${formatOMR(duplicate.totalAmount)} was already created today. Continue to preview this new invoice?`)) return;
     try {
       // Use the CURRENT balance of selected customer (already reduced if prev payment was made)
       const existingBalance = selectedCustomer.balance || 0;
@@ -193,7 +203,10 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
 
       const newBalance = existingBalance + newCreditFromInvoice;
 
-      const invoice = await storage.addInvoice({
+      // This is a local draft only. Nothing is posted to Supabase until the user confirms below.
+      const invoice: import('../lib/storage').Invoice = {
+        id: 'draft',
+        invoiceNumber: 0,
         customerId: selectedCustomer.id,
         customerName: selectedCustomer.name,
         customerPhone: selectedCustomer.phone,
@@ -204,40 +217,66 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
         remainingBalance: newBalance,
         date: new Date().toISOString(),
         createdBy: currentUser,
-      });
-
-      if (newCreditFromInvoice > 0) {
-        await storage.updateCustomerBalance(selectedCustomer.id, newCreditFromInvoice);
-      }
-
-      setSavedInvoice({
-        customerName: selectedCustomer.name,
-        phone: selectedCustomer.phone,
-        total: totalAmount,
-        balance: newBalance,
-        number: invoice.invoiceNumber,
-        amountPaid,
-        prevBalancePaid: actualPrevPaid, // pass to PDF
-      });
-
-      setSavedInvoiceObj(invoice);
-
+      };
       const settings = await storage.getSettings();
-      // Pass prevBalancePaid so PDF shows the full breakdown
       const { dataUri } = await generateInvoicePDF(invoice, settings, newBalance, actualPrevPaid);
       setPdfDataUri(dataUri);
-
+      setDraftInvoice(invoice);
+      setDraftBalance(newBalance);
     } catch (e) {
       console.error(e);
-    } finally {
-      setSaving(false);
     }
   }, [selectedCustomer, items, paymentType, totalAmount, partialPaid, partialCredit, currentUser, actualPrevPaid]);
 
+  const handleConfirm = useCallback(async () => {
+    if (!draftInvoice || saving) return;
+    setSaving(true);
+    try {
+      const invoice = await storage.addInvoice({
+        customerId: draftInvoice.customerId,
+        customerName: draftInvoice.customerName,
+        customerPhone: draftInvoice.customerPhone,
+        items: draftInvoice.items,
+        paymentType: draftInvoice.paymentType,
+        totalAmount: draftInvoice.totalAmount,
+        amountPaid: draftInvoice.amountPaid,
+        remainingBalance: draftBalance,
+        date: draftInvoice.date,
+        createdBy: currentUser,
+      });
+      const settings = await storage.getSettings();
+      const { dataUri } = await generateInvoicePDF(invoice, settings, draftBalance, actualPrevPaid);
+      setSavedInvoice({ customerName: invoice.customerName, phone: invoice.customerPhone, total: invoice.totalAmount, balance: draftBalance, number: invoice.invoiceNumber, amountPaid: invoice.amountPaid, prevBalancePaid: actualPrevPaid });
+      setSavedInvoiceObj(invoice);
+      setPdfDataUri(dataUri);
+      setDraftInvoice(null);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Could not save invoice. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  }, [draftInvoice, draftBalance, saving, currentUser, actualPrevPaid]);
+
   if (loadingData) {
     return (
-      <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div className="invoice-page" style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <div style={{ color: 'hsl(45 80% 52%)', fontSize: '0.9rem' }}>Loading...</div>
+      </div>
+    );
+  }
+
+  if (pdfDataUri && draftInvoice && !savedInvoice) {
+    return (
+      <div className="invoice-page" dir={language === 'ar' ? 'rtl' : 'ltr'} style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem' }}>
+        <div style={{ maxWidth: 600, margin: '0 auto' }}>
+          <h2 style={{ color: 'hsl(45 80% 52%)', fontSize: '1.3rem', fontWeight: 700, marginBottom: '0.35rem' }}>Review Invoice Preview</h2>
+          <p style={{ color: 'hsl(0 0% 60%)', fontSize: '0.85rem', marginBottom: '1rem' }}>This is a preview only. The invoice, customer balance, and final PDF are created only after you confirm.</p>
+          <iframe title="Invoice preview" src={pdfDataUri} style={{ width: '100%', height: 480, borderRadius: '0.75rem', border: '1px solid hsl(45 15% 18%)', marginBottom: '1rem' }} />
+          <div style={{ display: 'flex', gap: '0.75rem' }}>
+            <button className="btn-ghost" onClick={() => { setPdfDataUri(null); setDraftInvoice(null); }} style={{ flex: 1 }}>Edit</button>
+            <button className="btn-gold" disabled={saving} onClick={handleConfirm} style={{ flex: 2 }}>{saving ? 'Saving...' : 'Confirm & Create Final PDF'}</button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -246,7 +285,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
     const totalCashReceived = savedInvoice.amountPaid + savedInvoice.prevBalancePaid;
 
     return (
-      <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+      <div className="invoice-page" dir={language === 'ar' ? 'rtl' : 'ltr'} style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
         <div style={{ maxWidth: 600, width: '100%' }}>
           <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
             <div style={{ width: 64, height: 64, background: 'hsl(120 50% 40% / 0.15)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem' }}>
@@ -290,8 +329,11 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
           <div style={{ display: 'grid', gap: '0.75rem', marginBottom: '1.25rem' }}>
             <a href={pdfDataUri} download={`invoice-${savedInvoice.number}-${savedInvoice.customerName}.pdf`}
               className="btn-gold" style={{ textAlign: 'center', textDecoration: 'none', display: 'block', padding: '0.85rem' }}>
-              Download PDF
+              {language === 'ar' ? 'تنزيل PDF' : 'Download PDF'}
             </a>
+            <button className="btn-ghost" onClick={() => printInvoicePDF(pdfDataUri)} style={{ width: '100%', padding: '0.85rem' }}>
+              {language === 'ar' ? 'طباعة الفاتورة' : 'Print invoice'}
+            </button>
             <button
               onClick={async () => {
                 if (!savedInvoiceObj) return;
@@ -302,7 +344,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
               <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
               </svg>
-              Share via WhatsApp
+              {language === 'ar' ? 'مشاركة عبر واتساب' : 'Share via WhatsApp'}
             </button>
           </div>
 
@@ -324,12 +366,12 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem' }}>
+    <div className="invoice-page" dir={language === 'ar' ? 'rtl' : 'ltr'} style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem' }}>
       <div style={{ maxWidth: 600, margin: '0 auto' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
-          <button className="btn-ghost" onClick={onBack} style={{ padding: '0.5rem 1rem', fontSize: '0.85rem' }}>← Back</button>
+          <button className="btn-ghost" onClick={onBack} style={{ padding: '0.5rem 1rem', fontSize: '0.85rem' }}>← {t('back')}</button>
           <div>
-            <h1 style={{ color: 'hsl(45 80% 52%)', fontSize: '1.2rem', fontWeight: 700 }}>New Invoice</h1>
+            <h1 style={{ color: 'hsl(45 80% 52%)', fontSize: '1.2rem', fontWeight: 700 }}>{t('newInvoice')}</h1>
             <div style={{ color: 'hsl(0 0% 50%)', fontSize: '0.75rem' }}>Salesman: <span style={{ color: 'hsl(45 80% 52%)', fontWeight: 600 }}>{currentUser}</span></div>
           </div>
         </div>
@@ -337,7 +379,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
         {/* Customer selector */}
         <div className="luxury-card" style={{ marginBottom: '0.85rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.7rem' }}>
-            <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.9rem' }}>Customer</h3>
+            <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.9rem' }}>{t('customer')}</h3>
             <button className="btn-outline-gold" onClick={() => setShowAddCustomer(true)} style={{ padding: '0.35rem 0.7rem', fontSize: '0.75rem' }}>+ New Customer</button>
           </div>
 
@@ -428,7 +470,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
         {/* Products */}
         <div className="luxury-card" style={{ marginBottom: '0.85rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.7rem' }}>
-            <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.9rem' }}>Products ({items.length})</h3>
+            <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.9rem' }}>{t('products')} ({items.length})</h3>
             <button className="btn-outline-gold" onClick={addItem} style={{ padding: '0.35rem 0.7rem', fontSize: '0.75rem' }}>+ Add Item</button>
           </div>
 
@@ -476,7 +518,7 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
 
         {/* Payment type — 3 options */}
         <div className="luxury-card" style={{ marginBottom: '1.25rem' }}>
-          <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.7rem' }}>Payment Type</h3>
+          <h3 style={{ color: 'hsl(0 0% 90%)', fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.7rem' }}>{t('payment')}</h3>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem' }}>
             {([
               { key: 'cash', label: 'Cash', color: 'hsl(120 60% 55%)', bg: 'hsl(120 50% 40% / 0.15)' },
@@ -523,13 +565,13 @@ export default function NewSale({ onBack, onSaleComplete, currentUser }: Props) 
           )}
         </div>
 
-        <button className="btn-gold" onClick={handleSave}
+        <button className="btn-gold" onClick={handlePreview}
           disabled={
             !selectedCustomer || items.length === 0 || saving ||
             (paymentType === 'partial' && (partialPaid <= 0 || partialPaid >= totalAmount))
           }
           style={{ width: '100%', padding: '1rem', fontSize: '1rem', opacity: (!selectedCustomer || items.length === 0) ? 0.5 : 1 }}>
-          {saving ? 'Generating PDF...' : 'Generate Invoice & PDF'}
+          {saving ? (language === 'ar' ? 'جارٍ التحضير...' : 'Preparing...') : t('preview')}
         </button>
       </div>
 

@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
-import { storage, formatOMR, toDateKey, type SalesUser, type Expense, type Customer, type Invoice, type BusinessSettings } from './lib/storage';
+import { storage, formatOMR, toDateKey, type SalesUser, type Expense, type Customer, type Invoice, type BusinessSettings, type StaffProfile } from './lib/storage';
+import { supabase } from './lib/supabase';
+import StaffLogin from './pages/StaffLogin';
 import AdminLogin from './pages/AdminLogin';
 import AdminSettings from './pages/AdminSettings';
 import NewSale from './pages/NewSale';
@@ -7,9 +9,14 @@ import Ledger from './pages/Ledger';
 import ProfitReport from './pages/ProfitReport';
 import ManageData from './pages/ManageData';
 import InvoiceHistory from './pages/InvoiceHistory';
+import Operations from './pages/Operations';
+import { useLanguage } from './lib/language';
+import VoiceAssistant from './components/VoiceAssistant';
+import AutomationCenter from './components/AutomationCenter';
+import type { VoiceInvoiceDraft } from './lib/voice';
 import './index.css';
 
-type Page = 'home' | 'admin-login' | 'admin-settings' | 'new-sale' | 'ledger' | 'profit-report' | 'manage-data' | 'invoice-history';
+type Page = 'home' | 'admin-login' | 'admin-settings' | 'new-sale' | 'ledger' | 'profit-report' | 'manage-data' | 'invoice-history' | 'operations';
 
 function SelectUserModal({ onSelect, onClose }: { onSelect: (user: SalesUser) => void; onClose: () => void }) {
   const [users, setUsers] = useState<SalesUser[]>([]);
@@ -104,6 +111,11 @@ function AddExpenseModal({ currentUser, onClose, onSaved }: { currentUser: strin
   async function handleSave() {
     if (!name.trim() || !parseFloat(amount) || saving) return;
     setSaving(true);
+    const duplicate = await storage.findPossibleDuplicateExpense(name.trim(), parseFloat(amount));
+    if (duplicate && !window.confirm(`A matching expense was recorded within the last 15 minutes. Record ${formatOMR(parseFloat(amount))} again?`)) {
+      setSaving(false);
+      return;
+    }
     await storage.addExpense(name.trim(), parseFloat(amount), currentUser);
     setSaved(true);
     setTimeout(() => {
@@ -151,6 +163,41 @@ function AddExpenseModal({ currentUser, onClose, onSaved }: { currentUser: strin
   );
 }
 
+function ModernDashboard({ settings, currentUser, selectedDate, setSelectedDate, today, dayRevenue, totalDebt, dayExpenseTotal, dayNet, invoiceCount, debtors, expenses, onNavigate, onNewInvoice, onExpense, onAutomation }: {
+  settings: BusinessSettings; currentUser: SalesUser | null; selectedDate: string; setSelectedDate: (value: string) => void; today: string;
+  dayRevenue: number; totalDebt: number; dayExpenseTotal: number; dayNet: number; invoiceCount: number; debtors: number; expenses: Expense[];
+  onNavigate: (page: Page) => void; onNewInvoice: () => void; onExpense: () => void; onAutomation: () => void;
+}) {
+  const { language, toggleLanguage, t } = useLanguage();
+  const statCards = [
+    { label: t('todaySales'), value: formatOMR(dayRevenue), note: `${invoiceCount} ${t('invoicesCount')}`, tone: 'success' },
+    { label: t('outstanding'), value: formatOMR(totalDebt), note: `${debtors} ${language === 'ar' ? 'عملاء' : 'customers'}`, tone: 'warning' },
+    { label: t('expenses'), value: formatOMR(dayExpenseTotal), note: `${expenses.length} ${language === 'ar' ? 'عمليات' : 'entries'}`, tone: 'neutral' },
+    { label: t('net'), value: formatOMR(dayNet), note: dayNet >= 0 ? (language === 'ar' ? 'ربح' : 'Profit') : (language === 'ar' ? 'خسارة' : 'Loss'), tone: dayNet >= 0 ? 'success' : 'danger' },
+  ];
+  return <main className="shop-shell" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+    <header className="shop-header">
+      <div className="brand-lockup">
+        <div className="brand-mark">{settings.logo ? <img src={settings.logo} alt="" /> : (settings.companyName || 'O').slice(0, 1)}</div>
+        <div><p className="eyebrow">{t('dashboard')}</p><h1>{settings.companyName || 'Oman Ledger'}</h1></div>
+      </div>
+      <div className="header-actions"><button className="language-button" onClick={toggleLanguage}>{t('language')}</button><div className="staff-avatar" title={currentUser?.name}>{currentUser?.name?.slice(0, 1).toUpperCase() || 'U'}</div></div>
+    </header>
+    <section className="welcome-row"><div><h2>{t('welcome')}{currentUser ? `, ${currentUser.name}` : ''}</h2><p>{language === 'ar' ? 'إليك ملخص أعمالك اليوم.' : 'Here is your business at a glance.'}</p></div><label className="date-control"><span>{t('date')}</span><input type="date" value={selectedDate} max={today} onChange={e => setSelectedDate(e.target.value)} /></label></section>
+    <section className="stats-grid">{statCards.map(card => <article key={card.label} className={`stat-card ${card.tone}`}><p>{card.label}</p><strong>{card.value}</strong><span>{card.note}</span></article>)}</section>
+    <section className="primary-action"><div><span>{language === 'ar' ? 'ابدأ الآن' : 'Start here'}</span><h2>{t('newInvoice')}</h2><p>{language === 'ar' ? 'اختر العميل، أضف الأصناف، ثم راجع PDF قبل الحفظ.' : 'Choose customer, add items, then review the PDF before saving.'}</p></div><button onClick={onNewInvoice}>{t('newInvoice')} <span>→</span></button></section>
+    <section><div className="section-heading"><h2>{t('quickActions')}</h2></div><div className="quick-grid">
+      <button onClick={() => onNavigate('ledger')}><span className="quick-icon blue">₿</span><b>{t('ledger')}</b><small>{language === 'ar' ? 'تسجيل دفعة أو عرض الرصيد' : 'Record a payment or view balance'}</small></button>
+      <button onClick={() => onNavigate('invoice-history')}><span className="quick-icon violet">≡</span><b>{t('invoices')}</b><small>{language === 'ar' ? 'البحث ومشاركة الفواتير' : 'Search and share invoices'}</small></button>
+      <button onClick={() => onNavigate('manage-data')}><span className="quick-icon amber">♙</span><b>{t('customers')}</b><small>{language === 'ar' ? 'العملاء والمنتجات' : 'Customers and products'}</small></button>
+      <button onClick={onExpense}><span className="quick-icon red">−</span><b>{t('expense')}</b><small>{language === 'ar' ? 'تسجيل مصروف جديد' : 'Record a new expense'}</small></button>
+      <button onClick={onAutomation}><span className="quick-icon blue">⌁</span><b>{language === 'ar' ? 'الأتمتة' : 'Automation'}</b><small>{language === 'ar' ? 'الملخص والتنبيهات والنسخ' : 'Summary, alerts, and backups'}</small></button>
+      <button onClick={() => onNavigate('operations')}><span className="quick-icon violet">▦</span><b>{language === 'ar' ? 'العمليات' : 'Operations'}</b><small>{language === 'ar' ? 'المخزون والموردون والإقفال' : 'Stock, suppliers and closing'}</small></button>
+    </div></section>
+    {expenses.length > 0 && <section className="recent-list"><div className="section-heading"><h2>{t('recentExpenses')}</h2><button onClick={onExpense}>{t('expense')}</button></div>{expenses.slice(0, 4).map(expense => <div className="expense-row" key={expense.id}><div><b>{expense.name}</b><small>{expense.createdBy || '—'}</small></div><strong>− {formatOMR(expense.amount)}</strong></div>)}</section>}
+  </main>;
+}
+
 function HomePage({
   isAdmin, currentUser, onNavigate, onAdminLogin, onAdminLogout, onSelectUser, onStartSale,
 }: {
@@ -162,6 +209,7 @@ function HomePage({
   const today = new Date().toISOString().slice(0, 10);
   const [selectedDate, setSelectedDate] = useState<string>(today);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
+  const [showAutomation, setShowAutomation] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [allInvoices, setAllInvoices] = useState<Invoice[]>([]);
@@ -214,6 +262,14 @@ function HomePage({
     },
   ];
 
+  return <>
+    <ModernDashboard settings={settings} currentUser={currentUser} selectedDate={selectedDate} setSelectedDate={setSelectedDate} today={today}
+      dayRevenue={dayRevenue} totalDebt={totalDebt} dayExpenseTotal={dayExpenseTotal} dayNet={dayNet} invoiceCount={dayInvoices.length}
+      debtors={customers.filter(c => (c.balance || 0) > 0).length} expenses={dayExpenses} onNavigate={onNavigate} onNewInvoice={onStartSale} onExpense={() => setShowExpenseModal(true)} onAutomation={() => setShowAutomation(true)} />
+    {showExpenseModal && <AddExpenseModal currentUser={currentUser?.name || 'Unknown'} onClose={() => setShowExpenseModal(false)} onSaved={() => setRefreshKey(n => n + 1)} />}
+    {showAutomation && <AutomationCenter onClose={() => setShowAutomation(false)} />}
+  </>;
+
   return (
     <div style={{ minHeight: '100vh', background: 'hsl(0 0% 5%)', padding: '1rem' }}>
       <div style={{ maxWidth: 480, margin: '0 auto' }}>
@@ -250,11 +306,11 @@ function HomePage({
           <div style={{ background: 'hsl(0 0% 10%)', border: '1px solid hsl(45 15% 20%)', borderRadius: '0.5rem', padding: '0.5rem 0.8rem', marginBottom: '0.9rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
               <div style={{ width: 28, height: 28, borderRadius: '50%', background: 'hsl(45 80% 52% / 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'hsl(45 80% 52%)', fontWeight: 800, fontSize: '0.8rem' }}>
-                {currentUser.name.charAt(0).toUpperCase()}
+                {currentUser?.name.charAt(0).toUpperCase()}
               </div>
               <div>
                 <div style={{ color: 'hsl(0 0% 55%)', fontSize: '0.65rem' }}>Logged in as</div>
-                <div style={{ color: '#fff', fontWeight: 700, fontSize: '0.85rem' }}>{currentUser.name}</div>
+                <div style={{ color: '#fff', fontWeight: 700, fontSize: '0.85rem' }}>{currentUser?.name}</div>
               </div>
             </div>
             <button onClick={onSelectUser} style={{ background: 'none', border: 'none', color: 'hsl(45 80% 52%)', cursor: 'pointer', fontSize: '0.7rem', fontWeight: 600 }}>Switch</button>
@@ -425,6 +481,23 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<SalesUser | null>(null);
   const [showUserSelect, setShowUserSelect] = useState(false);
   const [pendingNavigate, setPendingNavigate] = useState<Page | null>(null);
+  const [staff, setStaff] = useState<StaffProfile | null | undefined>(undefined);
+  const [voiceDraft, setVoiceDraft] = useState<VoiceInvoiceDraft | null>(null);
+
+  const loadStaff = async () => {
+    const profile = await storage.getMyStaffProfile();
+    setStaff(profile);
+    if (profile) setCurrentUser({ id: profile.id, name: profile.name });
+  };
+
+  useEffect(() => {
+    loadStaff().catch(() => setStaff(null));
+    const { data: listener } = supabase.auth.onAuthStateChange(() => { void loadStaff(); });
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  if (staff === undefined) return <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>Loading secure session…</div>;
+  if (!staff) return <StaffLogin onSignedIn={loadStaff} />;
 
   const goHome = () => setPage('home');
 
@@ -438,7 +511,9 @@ export default function App() {
   }
 
   function handleUserSelected(user: SalesUser) {
-    setCurrentUser(user);
+    // Financial actions are attributed to the authenticated Supabase account,
+    // never to a name selected in the browser UI.
+    void user;
     setShowUserSelect(false);
     if (pendingNavigate) {
       setPage(pendingNavigate);
@@ -453,7 +528,7 @@ export default function App() {
     return <AdminSettings onBack={goHome} />;
   }
   if (page === 'new-sale') {
-    return <NewSale onBack={goHome} onSaleComplete={goHome} currentUser={currentUser?.name || 'Guest'} />;
+    return <NewSale onBack={goHome} onSaleComplete={goHome} currentUser={currentUser?.name || 'Guest'} voiceDraft={voiceDraft} onVoiceDraftUsed={() => setVoiceDraft(null)} />;
   }
   if (page === 'ledger') {
     return <Ledger isAdmin={isAdmin} currentUser={currentUser?.name || 'Guest'} onBack={goHome} />;
@@ -467,6 +542,7 @@ export default function App() {
   if (page === 'invoice-history') {
     return <InvoiceHistory isAdmin={isAdmin} currentUser={currentUser?.name || 'Guest'} onBack={goHome} />;
   }
+  if (page === 'operations') return <Operations onBack={goHome} />;
 
   return (
     <>
@@ -479,6 +555,7 @@ export default function App() {
         onSelectUser={() => setShowUserSelect(true)}
         onStartSale={handleStartSale}
       />
+      <VoiceAssistant onInvoiceDraft={draft => { setVoiceDraft(draft); setPage('new-sale'); }} />
       {showUserSelect && (
         <SelectUserModal
           onSelect={handleUserSelected}

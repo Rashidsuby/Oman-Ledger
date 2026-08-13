@@ -63,16 +63,7 @@ export default function Ledger({ isAdmin, currentUser, onBack }: Props) {
     const customer = customers.find(c => c.id === id);
     const settledAmount = customer?.balance || 0;
 
-    await storage.settleDebt(id);
-
-    // Save record of who settled and when
-    await storage.addPaymentRecord({
-      customerId: id,
-      customerName: customer?.name || '',
-      amount: settledAmount,
-      type: 'settled',
-      recordedBy: currentUser,
-    });
+    await storage.settleDebt(id, settledAmount);
 
     setCustomers(prev => prev.map(c => c.id === id ? { ...c, balance: 0 } : c));
     setSettleConfirm(null);
@@ -97,14 +88,6 @@ export default function Ledger({ isAdmin, currentUser, onBack }: Props) {
 
     const newBalance = await storage.recordPayment(id, actual);
 
-    // Save record of who recorded the payment and when
-    await storage.addPaymentRecord({
-      customerId: id,
-      customerName: customer.name,
-      amount: actual,
-      type: 'partial',
-      recordedBy: currentUser,
-    });
 
     setCustomers(prev => prev.map(c => c.id === id ? { ...c, balance: newBalance } : c));
     setPaymentAmount('');

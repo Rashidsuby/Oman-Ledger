@@ -3,361 +3,62 @@ import autoTable from 'jspdf-autotable';
 import type { BusinessSettings, Invoice } from './storage';
 import { formatOMR, formatDate } from './storage';
 
-// ─── Arabic helpers ───────────────────────────────────────────────────────────
-
-function hasArabic(text: string): boolean {
-  return /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text);
-}
-
-function prepareText(text: string): string {
-  return text;
-}
-
+function hasArabic(text: string): boolean { return /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text); }
 let cachedFontBase64: string | null = null;
 
 async function loadArabicFont(doc: jsPDF): Promise<boolean> {
   try {
     if (!cachedFontBase64) {
-      const res = await fetch('/Amiri-Regular.ttf');
-      if (!res.ok) return false;
-      const buffer = await res.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      let binary = '';
-      bytes.forEach(b => (binary += String.fromCharCode(b)));
-      cachedFontBase64 = btoa(binary);
+      const response = await fetch('/Amiri-Regular.ttf');
+      if (!response.ok) return false;
+      const bytes = new Uint8Array(await response.arrayBuffer()); let binary = '';
+      bytes.forEach(byte => { binary += String.fromCharCode(byte); }); cachedFontBase64 = btoa(binary);
     }
-    doc.addFileToVFS('Amiri-Regular.ttf', cachedFontBase64);
-    doc.addFont('Amiri-Regular.ttf', 'Amiri', 'normal');
-    return true;
-  } catch {
-    return false;
-  }
+    doc.addFileToVFS('Amiri-Regular.ttf', cachedFontBase64); doc.addFont('Amiri-Regular.ttf', 'Amiri', 'normal'); return true;
+  } catch { return false; }
 }
 
-function applyFont(
-  doc: jsPDF,
-  text: string,
-  arabicLoaded: boolean,
-  style: 'normal' | 'bold' = 'normal'
-) {
-  if (arabicLoaded && hasArabic(text)) {
-    doc.setFont('Amiri', 'normal');
-  } else {
-    doc.setFont('helvetica', style);
-  }
+function setTextFont(doc: jsPDF, text: string, arabicLoaded: boolean, style: 'normal' | 'bold' = 'normal') {
+  if (arabicLoaded && hasArabic(text)) doc.setFont('Amiri', 'normal'); else doc.setFont('helvetica', style);
 }
 
-// ─── PDF generator ────────────────────────────────────────────────────────────
-// prevBalancePaid = how much customer paid toward their OLD balance at same time
-// If 0 or undefined, the old breakdown section is hidden
+/** A white, print-ready invoice. PDF is generated from a draft before posting and regenerated after confirmation. */
+export async function generateInvoicePDF(invoice: Invoice, settings: BusinessSettings, customerBalance: number, prevBalancePaid = 0): Promise<{ dataUri: string; blob: Blob }> {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }); const arabicLoaded = await loadArabicFont(doc);
+  const pageWidth = doc.internal.pageSize.getWidth(); const pageHeight = doc.internal.pageSize.getHeight(); const green: [number, number, number] = [0, 128, 96]; const ink: [number, number, number] = [32, 34, 35]; const muted: [number, number, number] = [109, 113, 117];
+  doc.setFillColor(255, 255, 255); doc.rect(0, 0, pageWidth, pageHeight, 'F');
+  doc.setFillColor(...green); doc.rect(0, 0, pageWidth, 5, 'F');
 
-export async function generateInvoicePDF(
-  invoice: Invoice,
-  settings: BusinessSettings,
-  customerBalance: number,
-  prevBalancePaid: number = 0
-): Promise<{ dataUri: string; blob: Blob }> {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  let headerX = 14;
+  if (settings.logo) { try { doc.addImage(settings.logo, 'PNG', 14, 14, 22, 22); headerX = 41; } catch { /* Invalid logo must not block a sale. */ } }
+  setTextFont(doc, settings.companyName || 'Oman Ledger', arabicLoaded, 'bold'); doc.setFontSize(17); doc.setTextColor(...ink); doc.text(settings.companyName || 'Oman Ledger', headerX, 21);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...muted);
+  const contact = [settings.phone, settings.address, settings.taxCR ? `CR/Tax: ${settings.taxCR}` : ''].filter(Boolean); contact.slice(0, 3).forEach((line, index) => doc.text(line, headerX, 27 + index * 4.5));
 
-  const arabicLoaded = await loadArabicFont(doc);
+  doc.setFillColor(242, 247, 245); doc.roundedRect(pageWidth - 65, 13, 51, 29, 3, 3, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(...green); doc.text('INVOICE', pageWidth - 19, 20, { align: 'right' });
+  doc.setFontSize(15); doc.setTextColor(...ink); doc.text(`#${String(invoice.invoiceNumber).padStart(4, '0')}`, pageWidth - 19, 27, { align: 'right' }); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...muted); doc.text(formatDate(invoice.date), pageWidth - 19, 35, { align: 'right' });
 
-  const pageW = doc.internal.pageSize.getWidth();
-  let y = 15;
+  const infoY = 53; doc.setDrawColor(225, 227, 229); doc.setLineWidth(.25); doc.roundedRect(14, infoY, pageWidth - 28, 28, 3, 3, 'S'); doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(...muted); doc.text('BILL TO', 20, infoY + 7); doc.text('PAYMENT', pageWidth - 20, infoY + 7, { align: 'right' });
+  setTextFont(doc, invoice.customerName, arabicLoaded, 'bold'); doc.setFontSize(12); doc.setTextColor(...ink); doc.text(invoice.customerName, hasArabic(invoice.customerName) && arabicLoaded ? pageWidth - 20 : 20, infoY + 15, hasArabic(invoice.customerName) && arabicLoaded ? { align: 'right' } : undefined);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...muted); if (invoice.customerPhone) doc.text(invoice.customerPhone, 20, infoY + 21);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(invoice.paymentType === 'cash' ? 0 : 184, invoice.paymentType === 'cash' ? 128 : 92, invoice.paymentType === 'cash' ? 96 : 0); doc.text(invoice.paymentType === 'cash' ? 'CASH' : 'CREDIT', pageWidth - 20, infoY + 16, { align: 'right' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...muted); doc.text(`Prepared by ${invoice.createdBy || 'Staff'}`, pageWidth - 20, infoY + 22, { align: 'right' });
 
-  // Background
-  doc.setFillColor(13, 13, 13);
-  doc.rect(0, 0, pageW, doc.internal.pageSize.getHeight(), 'F');
+  autoTable(doc, { startY: 91, head: [['#', 'Description', 'Qty', 'Unit price', 'Amount']], body: invoice.items.map((item, index) => [String(index + 1), item.productName, String(item.quantity), formatOMR(item.sellingPrice), formatOMR(item.total)]), margin: { left: 14, right: 14 }, theme: 'plain', headStyles: { fillColor: [242, 244, 245], textColor: ink, fontStyle: 'bold', fontSize: 8.5, cellPadding: 3.5 }, bodyStyles: { textColor: ink, fontSize: 9, cellPadding: 4, font: arabicLoaded ? 'Amiri' : 'helvetica' }, alternateRowStyles: { fillColor: [250, 251, 251] }, styles: { lineColor: [225, 227, 229], lineWidth: .2 }, columnStyles: { 0: { cellWidth: 10, halign: 'center' }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 18, halign: 'center' }, 3: { cellWidth: 34, halign: 'right' }, 4: { cellWidth: 34, halign: 'right' } } });
+  const tableEnd = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY; const boxHeight = prevBalancePaid > 0 ? 50 : 35; const boxY = Math.min(tableEnd + 10, pageHeight - boxHeight - 27); const boxX = pageWidth - 92;
+  doc.setFillColor(247, 249, 248); doc.roundedRect(boxX, boxY, 78, boxHeight, 3, 3, 'F'); doc.setDrawColor(205, 226, 217); doc.roundedRect(boxX, boxY, 78, boxHeight, 3, 3, 'S');
+  const row = (label: string, value: string, y: number, bold = false, color: [number, number, number] = ink) => { doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(bold ? 10.5 : 8.5); doc.setTextColor(...(bold ? ink : muted)); doc.text(label, boxX + 6, y); doc.setFont('helvetica', 'bold'); doc.setTextColor(...color); doc.text(value, boxX + 72, y, { align: 'right' }); };
+  let y = boxY + 9; row('Invoice total', formatOMR(invoice.totalAmount), y, true, green); if (prevBalancePaid > 0) { y += 8; row('Previous balance paid', formatOMR(prevBalancePaid), y, false, green); y += 8; } y += 7; doc.setDrawColor(205, 226, 217); doc.line(boxX + 6, y - 3, boxX + 72, y - 3); row('Outstanding balance', formatOMR(customerBalance), y + 4, true, customerBalance > 0 ? [196, 50, 19] : green);
 
-  // Header bar
-  doc.setFillColor(30, 30, 30);
-  doc.rect(0, 0, pageW, 55, 'F');
-
-  // Gold accent line
-  doc.setFillColor(207, 160, 55);
-  doc.rect(0, 55, pageW, 1, 'F');
-
-  // Logo
-  if (settings.logo) {
-    try {
-      doc.addImage(settings.logo, 'PNG', 10, y, 30, 30);
-    } catch { /* skip */ }
-  }
-
-  const logoOffsetX = settings.logo ? 45 : 15;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
-  doc.setTextColor(207, 160, 55);
-  doc.text(settings.companyName || 'Lahb Al Shahba', logoOffsetX, y + 8);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(180, 180, 180);
-  if (settings.phone) doc.text(`Tel: ${settings.phone}`, logoOffsetX, y + 15);
-  if (settings.address) doc.text(settings.address, logoOffsetX, y + 21);
-  if (settings.taxCR) doc.text(`CR/Tax: ${settings.taxCR}`, logoOffsetX, y + 27);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(22);
-  doc.setTextColor(207, 160, 55);
-  doc.text('INVOICE', pageW - 15, y + 8, { align: 'right' });
-
-  doc.setFontSize(10);
-  doc.setTextColor(180, 180, 180);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`#${String(invoice.invoiceNumber).padStart(4, '0')}`, pageW - 15, y + 16, { align: 'right' });
-  doc.text(`Date: ${formatDate(invoice.date)}`, pageW - 15, y + 22, { align: 'right' });
-
-  y = 62;
-
-  // Customer section
-  doc.setFillColor(25, 25, 25);
-  doc.roundedRect(10, y, pageW - 20, 22, 3, 3, 'F');
-  doc.setFillColor(207, 160, 55);
-  doc.roundedRect(10, y, 3, 22, 1, 1, 'F');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(207, 160, 55);
-  doc.text('BILL TO', 17, y + 7);
-
-  const customerName = prepareText(invoice.customerName);
-  applyFont(doc, invoice.customerName, arabicLoaded, 'bold');
-  doc.setFontSize(12);
-  doc.setTextColor(240, 240, 240);
-  if (arabicLoaded && hasArabic(invoice.customerName)) {
-    doc.text(customerName, pageW - 17, y + 14, { align: 'right' });
-  } else {
-    doc.text(customerName, 17, y + 14);
-  }
-
-  if (invoice.customerPhone) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.setTextColor(160, 160, 160);
-    doc.text(invoice.customerPhone, 17, y + 20);
-  }
-
-  const payBadgeX = pageW - 15;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  if (invoice.paymentType === 'cash') {
-    doc.setTextColor(80, 200, 120);
-    doc.text('CASH', payBadgeX, y + 7, { align: 'right' });
-  } else {
-    doc.setTextColor(255, 140, 80);
-    doc.text('CREDIT', payBadgeX, y + 7, { align: 'right' });
-  }
-  if (invoice.createdBy) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(130, 130, 130);
-    doc.text(`Salesman: ${invoice.createdBy}`, payBadgeX, y + 20, { align: 'right' });
-  }
-
-  y += 30;
-
-  // Items table
-  autoTable(doc, {
-    startY: y,
-    head: [['#', 'Product', 'Qty', 'Unit Price', 'Total']],
-    body: invoice.items.map((item, i) => [
-      i + 1,
-      prepareText(item.productName),
-      item.quantity,
-      formatOMR(item.sellingPrice),
-      formatOMR(item.total),
-    ]),
-    theme: 'plain',
-    headStyles: {
-      fillColor: [40, 33, 15],
-      textColor: [207, 160, 55],
-      fontStyle: 'bold',
-      fontSize: 9,
-      font: 'helvetica',
-    },
-    bodyStyles: {
-      fillColor: [20, 20, 20],
-      textColor: [220, 220, 220],
-      fontSize: 9,
-      font: arabicLoaded ? 'Amiri' : 'helvetica',
-    },
-    alternateRowStyles: { fillColor: [25, 25, 25] },
-    columnStyles: {
-      0: { cellWidth: 10, halign: 'center' },
-      1: { cellWidth: 'auto' },
-      2: { cellWidth: 18, halign: 'center' },
-      3: { cellWidth: 35, halign: 'right' },
-      4: { cellWidth: 35, halign: 'right' },
-    },
-    margin: { left: 10, right: 10 },
-    styles: { lineColor: [45, 40, 20], lineWidth: 0.2 },
-  });
-
-  const finalY =
-    (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
-
-  // ─── TOTALS BOX ───────────────────────────────────────────────────────────
-  const boxX = pageW - 95;
-  const boxW = 85;
-
-  // Decide height based on whether prev balance was paid
-  const hasPrevPayment = prevBalancePaid > 0;
-  const totalCashReceived = invoice.amountPaid + prevBalancePaid;
-
-  // Box height: base 28, add 22 per extra row if prev payment exists
-  const boxH = hasPrevPayment ? 62 : 28;
-
-  doc.setFillColor(25, 25, 25);
-  doc.roundedRect(boxX, finalY, boxW, boxH, 3, 3, 'F');
-  doc.setFillColor(207, 160, 55);
-  doc.roundedRect(boxX, finalY, boxW, 0.5, 0, 0, 'F');
-
-  let rowY = finalY + 10;
-  const labelX = boxX + 5;
-  const valueX = boxX + boxW - 5;
-
-  if (hasPrevPayment) {
-    // ── Row 1: New Invoice ──
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.setTextColor(160, 160, 160);
-    doc.text('New Invoice:', labelX, rowY);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(207, 160, 55);
-    doc.text(formatOMR(invoice.totalAmount), valueX, rowY, { align: 'right' });
-
-    rowY += 9;
-
-    // ── Row 2: Previous Balance Paid ──
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.setTextColor(160, 160, 160);
-    doc.text('Prev. Balance Paid:', labelX, rowY);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(80, 200, 120);
-    doc.text(formatOMR(prevBalancePaid), valueX, rowY, { align: 'right' });
-
-    rowY += 2;
-
-    // ── Divider line ──
-    doc.setDrawColor(60, 50, 20);
-    doc.setLineWidth(0.3);
-    doc.line(labelX, rowY + 2, valueX, rowY + 2);
-
-    rowY += 8;
-
-    // ── Row 3: Total Cash Received ──
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.setTextColor(80, 200, 120);
-    doc.text('Total Cash Received:', labelX, rowY);
-    doc.setFontSize(12);
-    doc.text(formatOMR(totalCashReceived), valueX, rowY, { align: 'right' });
-
-    rowY += 10;
-
-    // ── Row 4: Divider ──
-    doc.setFillColor(207, 160, 55);
-    doc.rect(labelX, rowY - 2, boxW - 10, 0.3, 'F');
-
-    rowY += 6;
-
-    // ── Row 5: Remaining Balance ──
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.setTextColor(160, 160, 160);
-    doc.text('Remaining Balance:', labelX, rowY);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(
-      customerBalance > 0 ? 255 : 80,
-      customerBalance > 0 ? 100 : 200,
-      80
-    );
-    doc.text(formatOMR(customerBalance), valueX, rowY, { align: 'right' });
-
-  } else {
-    // ── Simple view (no prev payment) ──
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.setTextColor(207, 160, 55);
-    doc.text('TOTAL:', labelX, rowY);
-    doc.setFontSize(13);
-    doc.text(formatOMR(invoice.totalAmount), valueX, rowY, { align: 'right' });
-
-    rowY += 12;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.setTextColor(160, 160, 160);
-    doc.text('Remaining Balance:', labelX, rowY);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(
-      customerBalance > 0 ? 255 : 80,
-      customerBalance > 0 ? 100 : 200,
-      80
-    );
-    doc.text(formatOMR(customerBalance), valueX, rowY, { align: 'right' });
-  }
-
-  // Footer
-  const footerY = doc.internal.pageSize.getHeight() - 12;
-  doc.setFillColor(207, 160, 55);
-  doc.rect(0, footerY - 3, pageW, 0.5, 'F');
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(120, 120, 120);
-  doc.text('Thank you for your business', pageW / 2, footerY + 3, { align: 'center' });
-
-  const dataUri = doc.output('datauristring');
-  const arrayBuf = doc.output('arraybuffer');
-  const blob = new Blob([arrayBuf], { type: 'application/pdf' });
-
-  return { dataUri, blob };
+  const footerY = pageHeight - 16; doc.setDrawColor(225, 227, 229); doc.line(14, footerY - 5, pageWidth - 14, footerY - 5); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...muted); doc.text('Thank you for your business.', 14, footerY); doc.text(`Invoice #${String(invoice.invoiceNumber).padStart(4, '0')}`, pageWidth - 14, footerY, { align: 'right' });
+  const dataUri = doc.output('datauristring'); const blob = new Blob([doc.output('arraybuffer')], { type: 'application/pdf' }); return { dataUri, blob };
 }
 
-// ─── WhatsApp share ───────────────────────────────────────────────────────────
+export function printInvoicePDF(dataUri: string) { const printWindow = window.open(dataUri, '_blank', 'noopener,noreferrer'); if (!printWindow) return; printWindow.addEventListener('load', () => printWindow.print(), { once: true }); }
 
-export async function shareInvoiceAsPDF(
-  invoice: Invoice,
-  settings: BusinessSettings,
-  customerBalance: number,
-  prevBalancePaid: number = 0
-): Promise<void> {
-  const { blob } = await generateInvoicePDF(invoice, settings, customerBalance, prevBalancePaid);
-
-  const invoiceNum = String(invoice.invoiceNumber).padStart(4, '0');
-  const fileName = `Invoice-${invoiceNum}.pdf`;
-  const file = new File([blob], fileName, { type: 'application/pdf' });
-
-  const totalCash = invoice.amountPaid + prevBalancePaid;
-
-  const message =
-    `📄 Invoice #${invoiceNum}\n` +
-    `👤 Customer: ${invoice.customerName}\n` +
-    `🏢 From: ${settings.companyName || 'Lahb Al Shahba'}\n` +
-    `🧾 New Invoice: ${formatOMR(invoice.totalAmount)}\n` +
-    (prevBalancePaid > 0 ? `✅ Prev. Balance Paid: ${formatOMR(prevBalancePaid)}\n` : '') +
-    `💰 Total Cash Received: ${formatOMR(totalCash)}\n` +
-    `📅 Date: ${formatDate(invoice.date)}`;
-
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try {
-      await navigator.share({
-        files: [file],
-        title: `Invoice #${invoiceNum} — ${invoice.customerName}`,
-        text: message,
-      });
-      return;
-    } catch { /* user cancelled */ }
-  }
-
-  // Fallback: download
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+export async function shareInvoiceAsPDF(invoice: Invoice, settings: BusinessSettings, customerBalance: number, prevBalancePaid = 0): Promise<void> {
+  const { blob } = await generateInvoicePDF(invoice, settings, customerBalance, prevBalancePaid); const invoiceNum = String(invoice.invoiceNumber).padStart(4, '0'); const file = new File([blob], `Invoice-${invoiceNum}.pdf`, { type: 'application/pdf' }); const totalCash = invoice.amountPaid + prevBalancePaid;
+  const message = `Invoice #${invoiceNum}\nCustomer: ${invoice.customerName}\nFrom: ${settings.companyName || 'Oman Ledger'}\nInvoice total: ${formatOMR(invoice.totalAmount)}\n${prevBalancePaid > 0 ? `Previous balance paid: ${formatOMR(prevBalancePaid)}\n` : ''}Cash received: ${formatOMR(totalCash)}\nDate: ${formatDate(invoice.date)}`;
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: `Invoice #${invoiceNum}`, text: message }); return; } catch { /* User cancellation falls back to download. */ } }
+  const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = file.name; anchor.click(); URL.revokeObjectURL(url);
 }

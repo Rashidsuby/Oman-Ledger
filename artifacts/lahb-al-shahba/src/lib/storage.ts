@@ -20,7 +20,13 @@ export interface Product {
   name: string;
   defaultPrice: number;
   costPrice: number;
+  sku?: string;
+  barcode?: string;
+  stockQuantity?: number;
+  lowStockThreshold?: number;
 }
+
+export interface Supplier { id: string; name: string; phone: string; address: string; }
 
 export interface InvoiceItem {
   productId: string;
@@ -51,12 +57,29 @@ export interface SalesUser {
   name: string;
 }
 
+export type StaffRole = 'owner' | 'manager' | 'accountant' | 'sales';
+
+export interface StaffProfile extends SalesUser {
+  role: StaffRole;
+  isActive: boolean;
+}
+
 export interface Expense {
   id: string;
   name: string;
   amount: number;
   date: string;
   createdBy: string;
+}
+
+export interface DailySummary {
+  date: string;
+  sales: number;
+  cashSales: number;
+  creditIssued: number;
+  paymentsReceived: number;
+  expenses: number;
+  outstandingCredit: number;
 }
 
 const defaultSettings: BusinessSettings = {
@@ -67,7 +90,22 @@ const defaultSettings: BusinessSettings = {
   logo: '',
 };
 
+function throwIfError(error: { message: string } | null) {
+  if (error) throw new Error(error.message);
+}
+
 export const storage = {
+  getMyStaffProfile: async (): Promise<StaffProfile | null> => {
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    throwIfError(sessionError);
+    const user = sessionData.session?.user;
+    if (!user) return null;
+    const { data, error } = await supabase.from('staff_profiles').select('id,full_name,role,is_active').eq('id', user.id).maybeSingle();
+    throwIfError(error);
+    if (!data) return null;
+    return { id: data.id, name: data.full_name, role: data.role as StaffRole, isActive: data.is_active };
+  },
+
   getSettings: async (): Promise<BusinessSettings> => {
     const { data } = await supabase.from('settings').select('company_name,phone,address,tax_cr,logo').eq('id', 1).single();
     if (!data) return defaultSettings;
@@ -179,14 +217,13 @@ export const storage = {
 },
 
   recordPayment: async (id: string, amount: number): Promise<number> => {
-    const { data } = await supabase.from('customers').select('balance').eq('id', id).single();
-    const newBalance = Math.max(0, Number(data?.balance || 0) - amount);
-    await supabase.from('customers').update({ balance: newBalance }).eq('id', id);
-    return newBalance;
+    const { data, error } = await supabase.rpc('record_customer_payment', { p_customer_id: id, p_amount: amount });
+    throwIfError(error);
+    return Number(data);
   },
 
-  settleDebt: async (id: string) => {
-    await supabase.from('customers').update({ balance: 0 }).eq('id', id);
+  settleDebt: async (id: string, amount: number): Promise<number> => {
+    return storage.recordPayment(id, amount);
   },
 
   deleteCustomer: async (id: string) => {
@@ -195,7 +232,33 @@ export const storage = {
 
   getProducts: async (): Promise<Product[]> => {
     const { data } = await supabase.from('products').select('*').order('name');
-    return (data || []).map(p => ({ id: p.id, name: p.name, defaultPrice: Number(p.default_price) || 0, costPrice: Number(p.cost_price) || 0 }));
+    return (data || []).map(p => ({ id: p.id, name: p.name, defaultPrice: Number(p.default_price) || 0, costPrice: Number(p.cost_price) || 0, sku: p.sku || '', barcode: p.barcode || '', stockQuantity: Number(p.stock_quantity) || 0, lowStockThreshold: Number(p.low_stock_threshold) || 0 }));
+  },
+
+  getSuppliers: async (): Promise<Supplier[]> => {
+    const { data, error } = await supabase.from('suppliers').select('*').order('name');
+    throwIfError(error);
+    return (data || []).map(s => ({ id: s.id, name: s.name, phone: s.phone || '', address: s.address || '' }));
+  },
+
+  addSupplier: async (supplier: Omit<Supplier, 'id'>): Promise<Supplier> => {
+    const { data, error } = await supabase.rpc('add_supplier', { p_name: supplier.name.trim(), p_phone: supplier.phone.trim(), p_address: supplier.address.trim() });
+    throwIfError(error); return { id: data.id, name: data.name, phone: data.phone || '', address: data.address || '' };
+  },
+
+  recordPurchase: async (supplierId: string, items: { productId: string; quantity: number; costPrice: number }[], reference = '') => {
+    const { error } = await supabase.rpc('record_purchase', { p_supplier_id: supplierId, p_items: items, p_reference: reference });
+    throwIfError(error);
+  },
+
+  voidInvoice: async (invoiceId: string, reason: string) => {
+    const { error } = await supabase.rpc('void_invoice', { p_invoice_id: invoiceId, p_reason: reason });
+    throwIfError(error);
+  },
+
+  closeBusinessDay: async (date: string, countedCash: number, note: string) => {
+    const { data, error } = await supabase.rpc('close_business_day', { p_date: date, p_counted_cash: countedCash, p_note: note });
+    throwIfError(error); return data;
   },
 
   addProduct: async (p: Omit<Product, 'id'>): Promise<Product> => {
@@ -216,24 +279,48 @@ export const storage = {
     return (data || []).map(mapInvoice);
   },
 
+  findPossibleDuplicateInvoice: async (customerId: string, total: number, items: InvoiceItem[]): Promise<Invoice | null> => {
+    const today = new Date().toISOString().slice(0, 10);
+    const { data, error } = await supabase.from('invoices').select('*').eq('customer_id', customerId).gte('date', `${today}T00:00:00.000Z`).order('date', { ascending: false }).limit(20);
+    throwIfError(error);
+    const signature = items.map(item => `${item.productId}:${item.quantity}:${item.sellingPrice}`).sort().join('|');
+    const match = (data || []).map(mapInvoice).find(invoice => invoice.totalAmount === total && invoice.items.map(item => `${item.productId}:${item.quantity}:${item.sellingPrice}`).sort().join('|') === signature);
+    return match || null;
+  },
+
+  findPossibleDuplicateExpense: async (name: string, amount: number): Promise<boolean> => {
+    const since = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    const { data, error } = await supabase.from('expenses').select('id').ilike('name', name.trim()).eq('amount', amount).gte('date', since).limit(1);
+    throwIfError(error);
+    return (data || []).length > 0;
+  },
+
+  findPossibleDuplicatePayment: async (customerId: string, amount: number): Promise<boolean> => {
+    const since = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    const { data, error } = await supabase.from('payment_records').select('id').eq('customer_id', customerId).eq('amount', amount).gte('date', since).limit(1);
+    throwIfError(error);
+    return (data || []).length > 0;
+  },
+
+  getDailySummary: async (): Promise<DailySummary | null> => {
+    const { data, error } = await supabase.rpc('daily_business_summary');
+    if (error) return null;
+    const summary = data as Record<string, unknown>;
+    return { date: String(summary.date), sales: Number(summary.sales) || 0, cashSales: Number(summary.cashSales) || 0, creditIssued: Number(summary.creditIssued) || 0, paymentsReceived: Number(summary.paymentsReceived) || 0, expenses: Number(summary.expenses) || 0, outstandingCredit: Number(summary.outstandingCredit) || 0 };
+  },
+
   addInvoice: async (inv: Omit<Invoice, 'id' | 'invoiceNumber'>): Promise<Invoice> => {
-    const { data: settings } = await supabase.from('settings').select('invoice_counter').eq('id', 1).single();
-    const counter = Number(settings?.invoice_counter || 999) + 1;
-    await supabase.from('settings').update({ invoice_counter: counter }).eq('id', 1);
-    const { data } = await supabase.from('invoices').insert({
-      invoice_number: counter,
-      customer_id: inv.customerId || null,
-      customer_name: inv.customerName,
-      customer_phone: inv.customerPhone || '',
-      items: inv.items,
-      payment_type: inv.paymentType,
-      total_amount: inv.totalAmount,
-      amount_paid: inv.amountPaid,
-      remaining_balance: inv.remainingBalance,
-      date: inv.date,
-      created_by: inv.createdBy || '',
-    }).select().single();
-    return mapInvoice(data!);
+    const { data, error } = await supabase.rpc('post_invoice', {
+      p_invoice: {
+        customerId: inv.customerId,
+        items: inv.items,
+        paymentType: inv.paymentType,
+        totalAmount: inv.totalAmount,
+        amountPaid: inv.amountPaid,
+      },
+    });
+    throwIfError(error);
+    return mapInvoice(data as Record<string, unknown>);
   },
 
   deleteInvoice: async (id: string) => {
@@ -246,13 +333,18 @@ export const storage = {
   },
 
   addExpense: async (name: string, amount: number, createdBy: string): Promise<Expense> => {
-    const { data } = await supabase.from('expenses').insert({
-      name: name.trim(),
-      amount,
-      date: new Date().toISOString(),
-      created_by: createdBy,
-    }).select().single();
+    const { data, error } = await supabase.rpc('post_expense', { p_name: name.trim(), p_amount: amount });
+    throwIfError(error);
     return { id: data!.id, name: data!.name, amount: Number(data!.amount), date: data!.date, createdBy: data!.created_by || '' };
+  },
+
+  registerBackup: async (fileName: string, checksum: string, recordCount: number) => {
+    const { error } = await supabase.rpc('register_backup_export', {
+      p_file_name: fileName,
+      p_checksum: checksum,
+      p_record_count: recordCount,
+    });
+    throwIfError(error);
   },
 
   deleteExpense: async (id: string) => {
