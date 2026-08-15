@@ -1,0 +1,4 @@
+[functions.whatsapp-webhook]
+# Meta cannot send a Supabase user JWT. The function validates Meta's private
+# verify token itself, so this public webhook endpoint is safe to receive.
+verify_jwt = false
