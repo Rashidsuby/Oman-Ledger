@@ -178,7 +178,10 @@ Deno.serve(async (request) => {
       const { data: link } = await db.from('whatsapp_staff_links').select('staff_id,is_active').eq('phone_e164', from).maybeSingle();
       if (!link?.is_active) { await replyText(replyPhoneNumberId, token, from, 'This WhatsApp number is not approved for LAHB AL SHAHBA Ledger. Please contact your manager.'); continue; }
       const text = message.type === 'text' ? (message.text?.body || '').trim() : '';
-      const { data: active } = await db.from('whatsapp_command_sessions').select('id').eq('sender_phone_e164', from).eq('status', 'draft').gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(1).maybeSingle();
+      // A database error used to leave a confirmed draft retriable. Permit an
+      // explicit second CONFIRM for that safe, still-unexecuted draft; executed
+      // drafts are never selected, so a successful invoice cannot be duplicated.
+      const { data: active } = await db.from('whatsapp_command_sessions').select('id').eq('sender_phone_e164', from).in('status', ['draft', 'confirmed']).gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(1).maybeSingle();
       if (text && active && isConfirm(text)) {
         const { data: session } = await db.from('whatsapp_command_sessions').update({ status: 'confirmed', confirmed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', active.id).select('id').single();
         const { data: result, error } = await db.rpc('execute_confirmed_whatsapp_command', { p_session_id: session?.id });
