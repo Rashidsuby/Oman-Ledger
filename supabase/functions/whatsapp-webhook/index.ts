@@ -182,7 +182,8 @@ Deno.serve(async (request) => {
       if (text && active && isConfirm(text)) {
         const { data: session } = await db.from('whatsapp_command_sessions').update({ status: 'confirmed', confirmed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', active.id).select('id').single();
         const { data: result, error } = await db.rpc('execute_confirmed_whatsapp_command', { p_session_id: session?.id });
-        const saved = error ? `Not saved: ${error.message}` : result?.type === 'invoice' ? `Invoice #${result.invoiceNumber} saved successfully. Total: ${omr(Number(result.total))}. Your invoice PDF is being sent now.` : result?.type === 'payment' ? `Payment saved. New customer balance: ${omr(Number(result.newBalance))}.` : 'Expense saved successfully.';
+        if (result?.type === 'failed') console.error(`WhatsApp confirmation failed: ${String(result.context || result.message || 'Unknown database error')}`);
+        const saved = error ? `Not saved: ${error.message}` : result?.type === 'failed' ? `Not saved: ${String(result.message || 'The confirmation could not be completed.')}` : result?.type === 'invoice' ? `Invoice #${result.invoiceNumber} saved successfully. Total: ${omr(Number(result.total))}. Your invoice PDF is being sent now.` : result?.type === 'payment' ? `Payment saved. New customer balance: ${omr(Number(result.newBalance))}.` : 'Expense saved successfully.';
         await replyText(replyPhoneNumberId, token, from, saved);
         if (!error && result?.type === 'invoice' && result.id) {
           try { await sendConfirmedInvoicePdf(db, replyPhoneNumberId, token, from, String(result.id)); }
