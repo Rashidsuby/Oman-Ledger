@@ -148,24 +148,27 @@ Deno.serve(async (request) => {
     if (!serviceKey || !url || !token || !phoneNumberId) throw new Error('WhatsApp service secrets are not configured');
     const db = createClient(url, serviceKey, { auth: { persistSession: false } });
     const changes = payload.entry?.flatMap((entry: { changes?: unknown[] }) => entry.changes || []) || [];
-    for (const change of changes as { value?: { messages?: IncomingMessage[] } }[]) for (const message of change.value?.messages || []) {
+    for (const change of changes as { value?: { messages?: IncomingMessage[]; metadata?: { phone_number_id?: string } } }[]) for (const message of change.value?.messages || []) {
+      // A WABA can have more than one number. Always reply from the same number
+      // that received the command, rather than accidentally replying from another line.
+      const replyPhoneNumberId = change.value?.metadata?.phone_number_id || phoneNumberId;
       const from = digits(message.from || ''); if (!from) continue;
       const { data: link } = await db.from('whatsapp_staff_links').select('staff_id,is_active').eq('phone_e164', from).maybeSingle();
-      if (!link?.is_active) { await replyText(phoneNumberId, token, from, 'This WhatsApp number is not approved for LAHB AL SHAHBA Ledger. Please contact your manager.'); continue; }
+      if (!link?.is_active) { await replyText(replyPhoneNumberId, token, from, 'This WhatsApp number is not approved for LAHB AL SHAHBA Ledger. Please contact your manager.'); continue; }
       const text = message.type === 'text' ? (message.text?.body || '').trim() : '';
       const { data: active } = await db.from('whatsapp_command_sessions').select('id').eq('sender_phone_e164', from).eq('status', 'draft').gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(1).maybeSingle();
       if (text && active && isConfirm(text)) {
         const { data: session } = await db.from('whatsapp_command_sessions').update({ status: 'confirmed', confirmed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', active.id).select('id').single();
         const { data: result, error } = await db.rpc('execute_confirmed_whatsapp_command', { p_session_id: session?.id });
         const saved = error ? `Not saved: ${error.message}` : result?.type === 'invoice' ? `Invoice #${result.invoiceNumber} saved successfully. Total: ${omr(Number(result.total))}. Your invoice PDF is being sent now.` : result?.type === 'payment' ? `Payment saved. New customer balance: ${omr(Number(result.newBalance))}.` : 'Expense saved successfully.';
-        await replyText(phoneNumberId, token, from, saved);
+        await replyText(replyPhoneNumberId, token, from, saved);
         if (!error && result?.type === 'invoice' && result.id) {
-          try { await sendConfirmedInvoicePdf(db, phoneNumberId, token, from, String(result.id)); }
-          catch (pdfError) { console.error(pdfError); await replyText(phoneNumberId, token, from, 'Invoice saved, but the PDF could not be sent. Please download it from Oman Ledger.'); }
+          try { await sendConfirmedInvoicePdf(db, replyPhoneNumberId, token, from, String(result.id)); }
+          catch (pdfError) { console.error(pdfError); await replyText(replyPhoneNumberId, token, from, 'Invoice saved, but the PDF could not be sent. Please download it from Oman Ledger.'); }
         }
         continue;
       }
-      if (text && active && isCancel(text)) { await db.from('whatsapp_command_sessions').update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', active.id); await replyText(phoneNumberId, token, from, 'Cancelled. Nothing was saved.'); continue; }
+      if (text && active && isCancel(text)) { await db.from('whatsapp_command_sessions').update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', active.id); await replyText(replyPhoneNumberId, token, from, 'Cancelled. Nothing was saved.'); continue; }
       const { data: created, error: insertError } = await db.from('whatsapp_command_sessions').insert({ whatsapp_message_id: message.id, sender_phone_e164: from, staff_id: link.staff_id, transcript: text || null, status: 'received' }).select('id').single();
       if (insertError) { if (insertError.code !== '23505') console.error(insertError); continue; }
       try {
@@ -176,11 +179,11 @@ Deno.serve(async (request) => {
         if (draft.payload) await db.from('whatsapp_command_sessions').update({ status: 'draft', transcript: command.transcript || text, intent: command.intent, command: { payload: draft.payload }, updated_at: new Date().toISOString() }).eq('id', created!.id);
         else await db.from('whatsapp_command_sessions').update({ status: 'failed', transcript: command.transcript || text, intent: command.intent, failure_reason: draft.message, updated_at: new Date().toISOString() }).eq('id', created!.id);
         await db.from('voice_command_log').insert({ actor_id: link.staff_id, transcript: command.transcript || text || 'WhatsApp voice note', intent: command.intent, result: command });
-        await replyText(phoneNumberId, token, from, draft.message);
+        await replyText(replyPhoneNumberId, token, from, draft.message);
       } catch (error) {
         const messageText = error instanceof Error ? error.message : 'Could not understand the command.';
         console.error(messageText); await db.from('whatsapp_command_sessions').update({ status: 'failed', failure_reason: messageText, updated_at: new Date().toISOString() }).eq('id', created!.id);
-        await replyText(phoneNumberId, token, from, `Nothing was saved. ${messageText}`);
+        await replyText(replyPhoneNumberId, token, from, `Nothing was saved. ${messageText}`);
       }
     }
     return json({ received: true });
