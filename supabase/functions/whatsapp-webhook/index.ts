@@ -12,13 +12,27 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const digits = (value: string) => value.replace(/\D/g, '');
 const omr = (value: number) => `${Number(value).toFixed(3)} OMR`;
 
+async function logWhatsAppNumberStatus(phoneNumberId: string, accessToken: string) {
+  try {
+    const response = await fetch(`https://graph.facebook.com/v26.0/${phoneNumberId}?fields=verified_name,name_status,new_display_name,new_name_status`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    console.error(`WhatsApp phone diagnostic for ${phoneNumberId}: ${response.status} ${(await response.text()).slice(0, 800)}`);
+  } catch (error) {
+    console.error(`WhatsApp phone diagnostic could not run for ${phoneNumberId}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 async function replyText(phoneNumberId: string, accessToken: string, to: string, body: string) {
   const response = await fetch(`https://graph.facebook.com/v26.0/${phoneNumberId}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body } }),
   });
-  if (!response.ok) console.error(`WhatsApp reply rejected (${response.status}): ${(await response.text()).slice(0, 800)}`);
+  if (!response.ok) {
+    console.error(`WhatsApp reply rejected from phone ${phoneNumberId} (${response.status}): ${(await response.text()).slice(0, 800)}`);
+    await logWhatsAppNumberStatus(phoneNumberId, accessToken);
+  }
 }
 
 async function replyInvoicePdf(phoneNumberId: string, accessToken: string, to: string, file: Uint8Array, fileName: string, caption: string) {
