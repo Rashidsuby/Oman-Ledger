@@ -40,13 +40,21 @@ async function replyInvoicePdf(phoneNumberId: string, accessToken: string, to: s
   form.set('messaging_product', 'whatsapp');
   form.set('file', new Blob([file], { type: 'application/pdf' }), fileName);
   const upload = await fetch(`https://graph.facebook.com/v26.0/${phoneNumberId}/media`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` }, body: form });
-  if (!upload.ok) throw new Error(`WhatsApp PDF upload failed (${upload.status}): ${(await upload.text()).slice(0, 400)}`);
+  if (!upload.ok) {
+    const detail = (await upload.text()).slice(0, 400);
+    await logWhatsAppNumberStatus(phoneNumberId, accessToken);
+    throw new Error(`WhatsApp PDF upload failed (${upload.status}): ${detail}`);
+  }
   const media = await upload.json();
   const send = await fetch(`https://graph.facebook.com/v26.0/${phoneNumberId}/messages`, {
     method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'document', document: { id: media.id, filename: fileName, caption } }),
   });
-  if (!send.ok) throw new Error(`WhatsApp PDF reply rejected (${send.status}): ${(await send.text()).slice(0, 400)}`);
+  if (!send.ok) {
+    const detail = (await send.text()).slice(0, 400);
+    await logWhatsAppNumberStatus(phoneNumberId, accessToken);
+    throw new Error(`WhatsApp PDF reply rejected (${send.status}): ${detail}`);
+  }
 }
 
 async function sendConfirmedInvoicePdf(db: ReturnType<typeof createClient>, phoneNumberId: string, accessToken: string, to: string, invoiceId: string) {
