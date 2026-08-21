@@ -5,6 +5,7 @@ import { formatOMR, formatDate } from './storage';
 
 function hasArabic(text: string): boolean { return /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text); }
 let cachedFontBase64: string | null = null;
+let browserArabicFontPromise: Promise<void> | null = null;
 
 type ArabicJsPdf = jsPDF & {
   processArabic?: (text: string) => string;
@@ -21,6 +22,53 @@ async function loadArabicFont(doc: jsPDF): Promise<boolean> {
     }
     doc.addFileToVFS('Amiri-Regular.ttf', cachedFontBase64); doc.addFont('Amiri-Regular.ttf', 'Amiri', 'normal'); return true;
   } catch { return false; }
+}
+
+/**
+ * Safari's built-in PDF viewer can render Arabic OpenType shaping differently
+ * from Chrome even when the same font is embedded in jsPDF.  For the short
+ * customer-name field we therefore rasterise only the Arabic glyphs in the
+ * browser, using a right-to-left canvas. The rest of the invoice remains a
+ * normal searchable PDF. This makes the customer name look identical on
+ * iPhone, Android, WhatsApp and desktop viewers.
+ */
+async function ensureBrowserArabicFont(): Promise<void> {
+  if (browserArabicFontPromise) return browserArabicFontPromise;
+  browserArabicFontPromise = (async () => {
+    if (typeof document === 'undefined' || !('fonts' in document)) return;
+    const fonts = document.fonts;
+    if (!fonts.check('16px "Oman Ledger Arabic"')) {
+      const font = new FontFace('Oman Ledger Arabic', 'url(/Amiri-Regular.ttf)');
+      await font.load();
+      fonts.add(font);
+    }
+    await fonts.load('16px "Oman Ledger Arabic"');
+  })().catch(() => undefined);
+  return browserArabicFontPromise;
+}
+
+async function writeArabicTextImage(doc: jsPDF, text: string, x: number, y: number, widthMm: number, heightMm: number): Promise<boolean> {
+  try {
+    await ensureBrowserArabicFont();
+    const scale = 4;
+    const pixelsPerMm = 96 / 25.4;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(widthMm * pixelsPerMm * scale);
+    canvas.height = Math.ceil(heightMm * pixelsPerMm * scale);
+    const context = canvas.getContext('2d');
+    if (!context) return false;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = '#202223';
+    context.font = `bold ${Math.round(12 * 96 / 72 * scale)}px "Oman Ledger Arabic", Amiri, serif`;
+    context.textAlign = 'right';
+    (context as CanvasRenderingContext2D & { direction?: CanvasDirection }).direction = 'rtl';
+    context.textBaseline = 'middle';
+    context.fillText(text, canvas.width - 2 * scale, canvas.height / 2, canvas.width - 4 * scale);
+    doc.addImage(canvas.toDataURL('image/png'), 'PNG', x, y, widthMm, heightMm);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function setTextFont(doc: jsPDF, text: string, arabicLoaded: boolean, style: 'normal' | 'bold' = 'normal') {
@@ -65,7 +113,10 @@ export async function generateInvoicePDF(invoice: Invoice, settings: BusinessSet
   const paymentRight = pageWidth - 20;
   const customerIsArabic = hasArabic(invoice.customerName) && arabicLoaded;
   doc.setDrawColor(225, 227, 229); doc.setLineWidth(.25); doc.roundedRect(14, infoY, pageWidth - 28, 28, 3, 3, 'S'); doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(...muted); doc.text('BILL TO', customerLeft, infoY + 7); doc.text('PAYMENT', paymentRight, infoY + 7, { align: 'right' });
-  setTextFont(doc, invoice.customerName, arabicLoaded, 'bold'); doc.setFontSize(12); doc.setTextColor(...ink); writePdfText(doc, invoice.customerName, customerIsArabic ? customerRight : customerLeft, infoY + 15, arabicLoaded, { maxWidth: customerRight - customerLeft });
+  setTextFont(doc, invoice.customerName, arabicLoaded, 'bold'); doc.setFontSize(12); doc.setTextColor(...ink);
+  const customerWidth = customerRight - customerLeft;
+  const customerRenderedAsImage = customerIsArabic && await writeArabicTextImage(doc, invoice.customerName, customerLeft, infoY + 9, customerWidth, 9);
+  if (!customerRenderedAsImage) writePdfText(doc, invoice.customerName, customerIsArabic ? customerRight : customerLeft, infoY + 15, arabicLoaded, { maxWidth: customerWidth });
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...muted); if (invoice.customerPhone) doc.text(invoice.customerPhone, 20, infoY + 21);
   doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(invoice.paymentType === 'cash' ? 0 : 184, invoice.paymentType === 'cash' ? 128 : 92, invoice.paymentType === 'cash' ? 96 : 0); doc.text(invoice.paymentType === 'cash' ? 'CASH' : 'CREDIT', paymentRight, infoY + 16, { align: 'right' });
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...muted); doc.text(`Prepared by ${invoice.createdBy || 'Staff'}`, paymentRight, infoY + 22, { align: 'right' });
