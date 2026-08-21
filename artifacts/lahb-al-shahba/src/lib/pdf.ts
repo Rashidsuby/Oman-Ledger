@@ -58,11 +58,20 @@ export async function generateInvoicePDF(invoice: Invoice, settings: BusinessSet
   doc.setFillColor(242, 247, 245); doc.roundedRect(pageWidth - 65, 13, 51, 29, 3, 3, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(...green); doc.text('INVOICE', pageWidth - 19, 20, { align: 'right' });
   doc.setFontSize(15); doc.setTextColor(...ink); doc.text(`#${String(invoice.invoiceNumber).padStart(4, '0')}`, pageWidth - 19, 27, { align: 'right' }); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...muted); doc.text(formatDate(invoice.date), pageWidth - 19, 35, { align: 'right' });
 
-  const infoY = 53; doc.setDrawColor(225, 227, 229); doc.setLineWidth(.25); doc.roundedRect(14, infoY, pageWidth - 28, 28, 3, 3, 'S'); doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(...muted); doc.text('BILL TO', 20, infoY + 7); doc.text('PAYMENT', pageWidth - 20, infoY + 7, { align: 'right' });
-  setTextFont(doc, invoice.customerName, arabicLoaded, 'bold'); doc.setFontSize(12); doc.setTextColor(...ink); writePdfText(doc, invoice.customerName, hasArabic(invoice.customerName) && arabicLoaded ? pageWidth - 20 : 20, infoY + 15, arabicLoaded);
+  // Keep the customer and payment in separate columns.  Arabic is right-to-left,
+  // but it must end at the customer-column boundary, not at the page edge where
+  // the payment value lives.  Previously both ended at pageWidth - 20, so names
+  // such as "مطعم البيت العربي" were drawn on top of CASH/CREDIT.
+  const infoY = 53;
+  const customerLeft = 20;
+  const customerRight = pageWidth - 105;
+  const paymentRight = pageWidth - 20;
+  const customerIsArabic = hasArabic(invoice.customerName) && arabicLoaded;
+  doc.setDrawColor(225, 227, 229); doc.setLineWidth(.25); doc.roundedRect(14, infoY, pageWidth - 28, 28, 3, 3, 'S'); doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(...muted); doc.text('BILL TO', customerLeft, infoY + 7); doc.text('PAYMENT', paymentRight, infoY + 7, { align: 'right' });
+  setTextFont(doc, invoice.customerName, arabicLoaded, 'bold'); doc.setFontSize(12); doc.setTextColor(...ink); writePdfText(doc, invoice.customerName, customerIsArabic ? customerRight : customerLeft, infoY + 15, arabicLoaded, { maxWidth: customerRight - customerLeft });
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...muted); if (invoice.customerPhone) doc.text(invoice.customerPhone, 20, infoY + 21);
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(invoice.paymentType === 'cash' ? 0 : 184, invoice.paymentType === 'cash' ? 128 : 92, invoice.paymentType === 'cash' ? 96 : 0); doc.text(invoice.paymentType === 'cash' ? 'CASH' : 'CREDIT', pageWidth - 20, infoY + 16, { align: 'right' });
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...muted); doc.text(`Prepared by ${invoice.createdBy || 'Staff'}`, pageWidth - 20, infoY + 22, { align: 'right' });
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(invoice.paymentType === 'cash' ? 0 : 184, invoice.paymentType === 'cash' ? 128 : 92, invoice.paymentType === 'cash' ? 96 : 0); doc.text(invoice.paymentType === 'cash' ? 'CASH' : 'CREDIT', paymentRight, infoY + 16, { align: 'right' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...muted); doc.text(`Prepared by ${invoice.createdBy || 'Staff'}`, paymentRight, infoY + 22, { align: 'right' });
 
   autoTable(doc, {
     startY: 91,
