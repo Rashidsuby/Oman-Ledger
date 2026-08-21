@@ -27,17 +27,14 @@ function setTextFont(doc: jsPDF, text: string, arabicLoaded: boolean, style: 'no
   if (arabicLoaded && hasArabic(text)) doc.setFont('Amiri', 'normal'); else doc.setFont('helvetica', style);
 }
 
-/** jsPDF needs Arabic glyph shaping and RTL mode in addition to an Arabic font. */
-function formatPdfText(doc: jsPDF, text: string, arabicLoaded: boolean): string {
-  if (!arabicLoaded || !hasArabic(text)) return text;
-  return (doc as ArabicJsPdf).processArabic?.(text) || text;
-}
-
 function writePdfText(doc: jsPDF, text: string, x: number, y: number, arabicLoaded: boolean, options: Parameters<jsPDF['text']>[3] = {}) {
   const isArabic = arabicLoaded && hasArabic(text);
   const arabicDoc = doc as ArabicJsPdf;
   if (isArabic) arabicDoc.setR2L?.(true);
-  doc.text(formatPdfText(doc, text, arabicLoaded), x, y, isArabic ? { ...options, align: 'right' } : options);
+  // jsPDF already shapes Arabic through its built-in preProcessText event.
+  // Calling processArabic ourselves shaped the text twice, which produced the
+  // disconnected / garbled letters visible in the software-generated PDF.
+  doc.text(text, x, y, isArabic ? { ...options, align: 'right' } : options);
   if (isArabic) arabicDoc.setR2L?.(false);
 }
 
@@ -88,7 +85,7 @@ export async function generateInvoicePDF(invoice: Invoice, settings: BusinessSet
       if (!arabicLoaded || !hasArabic(productName)) return;
       data.cell.styles.font = 'Amiri';
       data.cell.styles.halign = 'right';
-      data.cell.text = [formatPdfText(doc, productName, arabicLoaded)];
+      data.cell.text = [productName];
     },
   });
   const tableEnd = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY; const boxHeight = prevBalancePaid > 0 ? 50 : 35; const boxY = Math.min(tableEnd + 10, pageHeight - boxHeight - 27); const boxX = pageWidth - 92;
